@@ -1,0 +1,248 @@
+# Kanakku Pillai
+
+<img src="frontend/public/logo.svg" alt="Kanakku Pillai logo" width="96">
+
+**Your shop's accountant, who listens.** A *Kanakku Pillai* is the person who keeps a business's accounts. This app
+does that job for a small kirana shop: the owner speaks (English, Hindi or Tamil) and it records credit, payments and
+sales, tracks stock, prepares distributor orders and sums up the day.
+
+**To get proper responses to free speech, add your Gemini API key** (see below). Without it only common phrasings
+are understood.
+
+- `frontend/`: Vite, React, TypeScript, Tailwind CSS, Web Speech API, Recharts
+- `backend/`: FastAPI, SQLModel/SQLite, Google Gemini for understanding, with an offline rule-based fallback
+
+## Run with Docker (quickest)
+
+The same commands work on **Windows** and **Linux**. Run them in the project folder.
+
+| | Windows | Linux |
+|---|---|---|
+| Install | [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), then **open it** | [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin |
+| Compose version | 2.24 or newer (`docker compose version`) | 2.24 or newer |
+| Permission | none extra | use `sudo`, or add yourself to the `docker` group |
+
+```bash
+docker compose up -d --build     # build and start
+docker compose logs -f           # watch logs
+docker compose down              # stop (data is kept)
+docker compose down -v           # stop and DELETE the database
+```
+
+App: <http://localhost:5173>, API docs: <http://localhost:8000/docs>. Open the app in Chrome or Edge (Chrome on
+Linux; Firefox has no speech recognition) and allow the microphone. Spoken replies on Linux depend on the voices the
+browser offers.
+
+To enable the demo reset for one start:
+
+```bash
+ALLOW_DEMO_RESET=1 docker compose up -d                  # Linux
+```
+```powershell
+$env:ALLOW_DEMO_RESET = "1"; docker compose up -d        # Windows
+```
+
+On a Linux **server**, the ports are open to that machine only, and browsers allow the microphone only on `localhost`
+or HTTPS. To use it from your own computer, tunnel both ports:
+`ssh -L 5173:localhost:5173 -L 8000:localhost:8000 user@server`.
+
+- The Gemini key is pasted into the app (see below). If you use `backend/.env` instead, run `docker compose up -d`
+  after editing it; `docker compose restart` does **not** reread it.
+- After changing code, run `docker compose up -d --build`.
+- The database lives in the `kanakku-pillai_dukaan-data` volume. The container clock is `Asia/Kolkata`; override it with `TZ`.
+- Both ports are bound to this computer only.
+- Docker and the manual setup use the same ports, so run one at a time.
+
+## Setup without Docker (Windows, PowerShell)
+
+You need Python 3.11+ and Node.js 20.19+ (or 22.12+).
+
+**Backend**
+
+```powershell
+cd backend
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+**Frontend**
+
+```powershell
+cd frontend
+npm install
+```
+
+## Understanding: add your Gemini key
+
+Without a key the app uses offline rules, which handle the expected phrasings. With a Gemini key, the **meaning** of
+what you say decides the action, so free speech such as "Ramesh took some things, put it on his tab" works.
+
+1. Create a key at <https://aistudio.google.com/apikey>.
+2. In the app, on the first tab, open **Add Gemini key for smart understanding** (the violet box), paste it and press
+   **Test and save**. Nothing is saved if Google rejects it.
+
+The key is kept in that browser and sent to your backend with each command; the backend does not store or log it.
+To set one key for every browser instead, put `GEMINI_API_KEY=...` in `backend/.env`. `GEMINI_MODEL` defaults to
+`gemini-3.5-flash-lite`.
+
+- Each reply card shows **AI (Gemini)** or **Rules (offline)**.
+- With Gemini you can also **ask questions** ("who owes the most?", "what is running low?"), add a customer by voice,
+  and follow up ("200" after being asked how much). If something is unclear, the AI asks for what is missing.
+  AI answers can be wrong; the Credit, Stock and Accounts tabs hold the exact figures.
+- If Gemini fails (bad key, quota, no network, more than 8 seconds), the rules handle that command and a yellow
+  message says why.
+- Gemini decides what you mean. Which khata is charged is still matched by name rules, so "Rakesh" never lands on
+  "Ramesh". Nothing is saved until you confirm.
+- **Privacy:** your commands, customer names, item names and shop words go to Google. When you ask a question, balances,
+  recent entries, stock, prices and today's totals go too (never phone numbers).
+  On the free tier Google may use this to improve its products and people may review it; use a paid (billed)
+  project for real customer data.
+
+**Check how well it understands** (real calls on your key):
+
+```powershell
+cd backend
+$env:GEMINI_API_KEY = "your-key"
+.venv\Scripts\python scripts\check_gemini.py
+```
+
+## Trial: speech-to-speech with Gemini Live
+
+Not part of the app yet. With `GEMINI_API_KEY` in `backend/.env`:
+
+```powershell
+cd backend
+.venv\Scripts\python scripts	ry_gemini_live.py
+```
+
+It speaks a test sentence to `gemini-3.8-live` and saves the spoken answer to `backend/live-reply.wav`. Only two
+made-up names are sent.
+
+## Voice
+
+Speech-to-text and spoken replies use the **browser's own voices**; no paid voice service.
+
+- Use Chrome or Edge and allow the microphone. Recognition needs internet.
+- A spoken reply needs a voice for that language. Edge includes online Tamil and Hindi voices; Chrome includes a
+  Hindi voice but usually no Tamil one. You can also add voices in Windows *Settings → Time & language → Speech*.
+- Without a Tamil voice, Tamil is read in English letters by an Indian English voice, and the app says so once.
+
+## Run (two terminals)
+
+```powershell
+# Terminal 1
+cd backend
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+
+# Terminal 2
+cd frontend
+npm run dev
+```
+
+- App: <http://localhost:5173>
+- API docs: <http://localhost:8000/docs>
+
+Open the app in **Chrome or Edge** (best Web Speech API support) and **allow microphone access**.
+Voice recognition in these browsers needs internet; without it, type the same commands in the box under the mic.
+
+To point the frontend at another backend, set `VITE_API_URL` in `frontend/.env`. The backend only accepts
+browser requests from `localhost:5173` / `127.0.0.1:5173`; edit `app/main.py` to add other origins. To demo on a
+real phone you would also need HTTPS, because browsers block the mic on plain-HTTP network addresses.
+Chrome's device toolbar (390 px) is the simple way to show the phone layout.
+
+## Your data: protected, and downloadable in Excel
+
+- **Add a customer:** Credit tab → *Add customer* (name, and optionally a phone number for WhatsApp reminders; a
+  10-digit number gets +91). Check the spelling, because a saved customer cannot be changed or removed. Names must be
+  unique. If two customers share a first name, say the full name.
+
+- **Download:** the home page, the Credit tab and Settings (gear icon) offer *Download all customers (Excel)*; open a
+  customer for *Download this customer (Excel)*. Each file has a customer sheet with balances and an entry sheet.
+  The same files are at `/export/customers.xlsx` and `/export/customers/{id}.xlsx`.
+- **No editing or deleting:** database triggers refuse any change to saved customers, credit entries, payments,
+  sales and orders (an order can still be marked Delivered). New entries can be added. Stock counts and shop words
+  remain changeable, because they are not records.
+- **Correcting a mistake:** there is no undo. Add an opposite entry; note that a "payment" used as a correction also
+  counts as money collected that day.
+- **Demo reset is off.** It erases every record. To enable it for a demo:
+  ```powershell
+  $env:ALLOW_DEMO_RESET = "1"; docker compose up -d      # then Settings -> Reset demo data
+  $env:ALLOW_DEMO_RESET = "0"; docker compose up -d      # switch it off again
+  ```
+- **Limits:** there is no login, so anyone who can open the app can add entries and download the data. Someone with
+  access to this computer's files could still tamper with the database. The protection on the Excel sheets only
+  prevents accidental edits of that copy.
+
+## Languages
+
+The app opens in **English**. Pick **हिन्दी** or **தமிழ்** in the header at any time. The choice changes the screen text, the microphone language,
+spoken replies, WhatsApp messages and error messages, and is remembered.
+
+| | Example credit | Yes / no |
+|---|---|---|
+| Hindi / Hinglish | "रमेश का 520 उधार लिखो", "Ramesh ka 520 udhaar likho" | हाँ / नहीं |
+| English | "Add 520 credit to Ramesh" | yes / no |
+| Tamil | "ரமேஷ் கணக்கில் 520 கடன் எழுது" | ஆமா / இல்லை |
+
+- Replies come in the **selected** language, whatever language you spoke.
+- In browser mode, a natural Tamil voice needs one installed on the device. Try Edge, or add Tamil under Windows
+  *Settings → Time & language → Speech*.
+- Shop data (names of customers, items, distributors, notes) stays as entered; it is not translated.
+- The offline parser covers everyday phrasings, not free speech. Compound Tamil numbers such as
+  "இருபத்தொன்பது" are not understood, so the app asks for the amount again; digits always work.
+- A new customer spoken in Tamil is saved with an approximate Latin spelling. Check it on the confirm card.
+- Text lives in `frontend/src/lib/i18n.ts` (screen) and `backend/app/i18n.py` (server messages).
+
+## Tests
+
+```powershell
+cd backend
+.venv\Scripts\python -m pytest          # parser, languages, API, regressions (Gemini is mocked)
+
+cd ..rontend
+npm test                                  # unit tests
+npm run build                             # type-check + production build
+npm run test:e2e                          # browser tests in Google Chrome
+```
+
+`npm run test:e2e` needs the app already running (Docker or both servers) and **resets the demo data**.
+It uses a fake microphone and speaker, so real recognition and voices still need a manual check.
+
+## 2-minute demo script
+
+Before you start: enable the demo reset (see *Your data* above), open **Settings** (gear icon) → **Reset demo data**,
+paste your Gemini key on the **Speak** tab, and turn the volume up.
+
+| Time | Do / say | What the judges see |
+|---|---|---|
+| 0:00 | "Kirana owners keep udhaar in a notebook. Kanakku Pillai needs only their voice." | Home screen with today's numbers |
+| 0:15 | **1. Add udhaar.** Tap the mic: *"Ramesh ka 520 udhaar likho"*. After the card is read out, say *"haan"*. | Confirm card, parser badge, balance becomes ₹1,770 |
+| 0:40 | **2. UPI payment.** Tap **Simulate UPI payment**. | Speaker-box voice, green toast, stats update (random customer each time) |
+| 0:55 | **3. Stock question.** *"Maggi kitna bacha hai"* | Spoken answer: 96 packets, about 6.4 days |
+| 1:10 | **4. WhatsApp order.** *"Parle-G ke 2 case aur 10 kilo cheeni order karo"*, then *"haan"*. Tap the green **WhatsApp** button. | Agarwal Traders picked automatically, message prefilled |
+| 1:35 | **5. Daily summary.** *"Aaj ka hisaab batao"*, then open **Accounts** | Spoken cash / UPI / udhaar split and the 7-day chart |
+| 1:50 | **Free speech** (needs a Gemini key): type or say *"Ramesh took some things, put it on his tab, two hundred"*, then try it after removing the key. | **AI (Gemini)** understands it; the offline rules do not |
+
+Tips:
+- After a spoken "haan", the browser may block the automatic WhatsApp tab. The green button always works.
+- The distributor numbers are dummies, so WhatsApp will not find a real chat. Change them in
+  `backend/app/seed.py` to your own number to show a real message.
+- If the room is noisy, type the command or tap an example.
+
+## How it behaves
+
+- Nothing is saved until you confirm. Balance, stock and summary questions are answered straight away.
+- Udhaar given also counts as that day's **credit** sale, so `cash + UPI + udhaar = total sales`.
+  Payments received are shown separately as *vasooli*.
+- Voice sales default to cash; switch to UPI on the confirm card.
+- Udhaar for an unknown name offers to open a new khata.
+- An order with items from different distributors becomes one order per distributor.
+- Marking an order *Delivered* changes only its status; it does not add stock.
+- "Kam stock" means less than 3 days of stock; the suggested reorder tops it up to 7 days.
+- Hindi and Tamil speech arrive in their own scripts; the rule parser converts them before matching.
+- Money is only matched to an existing khata when the name clearly matches; a similar name ("Rakesh" for
+  "Ramesh") is treated as a new person.
+- A command with "mat" / "don't" records nothing.
+- Stock cannot go below zero, and a unit the item is not sold in (kg of Maggi) is refused.
+
+The API refuses changes from other websites, but there is no login or access control: this is a local prototype, so do not expose the backend to the internet.

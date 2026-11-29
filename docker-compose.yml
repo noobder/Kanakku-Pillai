@@ -1,0 +1,41 @@
+name: kanakku-pillai
+
+services:
+  backend:
+    build: ./backend
+    # Localhost only: the app has no login.
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: ./backend/.env # optional: GEMINI_API_KEY, GEMINI_MODEL
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////data/dukaan.db
+      # "Today" in the daily summary follows this clock.
+      TZ: ${TZ:-Asia/Kolkata}
+      # 1 allows "Reset demo data", which erases every record. Keep it off for real use.
+      ALLOW_DEMO_RESET: ${ALLOW_DEMO_RESET:-0}
+    volumes:
+      - dukaan-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  dukaan-data:

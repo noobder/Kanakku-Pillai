@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  /* The Noto files hold only their own script, so English still uses the system font. */
+  --font-sans: "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+  --color-brand: #0f766e; /* teal */
+  --color-brand-dark: #115e59;
+  --color-brand-soft: #e6f5f3;
+}
+
+html {
+  font-size: 17px;
+}
+
+body {
+  background: #f1f5f9;
+  color: #0f172a;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+select {
+  cursor: pointer;
+}
+
+@keyframes mic-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.mic-ring {
+  animation: mic-pulse 1.3s ease-out infinite;
+}

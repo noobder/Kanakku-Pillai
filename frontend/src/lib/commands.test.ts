@@ -1,0 +1,108 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type Intent, type Item } from "./api";
+import { planFor, summarySpeech, yesNo } from "./commands";
+import { STRINGS } from "./i18n";
+
+vi.mock("./api", () => ({
+  api: {
+    customers: vi.fn(),
+    items: vi.fn(),
+    distributors: vi.fn(),
+    addTransaction: vi.fn(),
+    addSale: vi.fn(),
+    createOrders: vi.fn(),
+    today: vi.fn(),
+  },
+}));
+
+const intent = (over: Partial<Intent>): Intent => ({
+  type: "unknown", customer: null, item: null, qty: null, unit: null, amount: null, items: [],
+  confidence: 1, parser: "rules", llm_error: null, reply: null, customer_id: null, item_id: null, ...over,
+});
+
+const maggi: Item = {
+  id: 1, name: "Maggi", qty: 96, unit: "packet", price: 14, avg_daily_sales: 15, case_size: 48,
+  distributor_id: 1, days_left: 6.4, low_stock: false, suggested_qty: 0,
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(api.items).mockResolvedValue([maggi]);
+  vi.mocked(api.distributors).mockResolvedValue([{ id: 1, name: "Agarwal Traders", phone: "91", items: [] }]);
+});
+
+const { en, hi, ta } = STRINGS;
+
+describe("yesNo", () => {
+  it.each(["haan", "Haan.", "ha", "yes", "haan haan", "हाँ", "हाँ हाँ।", "haan ji", "ஆமா", "சரி", "ஆம்"])("%s confirms", (t) => {
+    expect(yesNo(t)).toBe("confirm");
+  });
+  it.each(["nahi", "no", "nahi nahi", "नहीं", "cancel", "இல்லை", "வேண்டாம்"])("%s cancels", (t) => {
+    expect(yesNo(t)).toBe("cancel");
+  });
+  it.each(["haan nahi", "Ramesh ka 500 udhaar", ""])("%s is neither", (t) => {
+    expect(yesNo(t)).toBeNull();
+  });
+});
+
+describe("planFor", () => {
+  it("asks before saving udhaar, and saves only when run", async () => {
+    vi.mocked(api.addTransaction).mockResolvedValue({ customer: { id: 1, name: "Ramesh Kumar", phone: "", balance: 1770 } });
+    const plan = await planFor(intent({ type: "add_credit", customer: "Ramesh Kumar", customer_id: 1, amount: 520 }), en);
+    expect(plan.kind).toBe("confirm");
+    expect(api.addTransaction).not.toHaveBeenCalled();
+    if (plan.kind !== "confirm") return;
+    expect(plan.text).toBe("Add ₹520 credit to Ramesh Kumar's account?");
+    await plan.run("cash");
+    expect(api.addTransaction).toHaveBeenCalledWith({ customer_id: 1, type: "udhaar", amount: 520 });
+  });
+
+  it("says when a new khata will be opened", async () => {
+    const plan = await planFor(intent({ type: "add_credit", customer: "Rakesh", amount: 10 }), en);
+    expect(plan.kind === "confirm" && plan.text).toContain("New account: ");
+  });
+
+  it.each([
+    [{ type: "add_credit", customer: "X", customer_id: 1 }, "How many rupees"],
+    [{ type: "add_credit", amount: 5 }, "Whose account"],
+    [{ type: "record_payment", customer: "Rakesh", amount: 200 }, "No account found"],
+  ] as const)("does not offer to save incomplete command %o", async (over, message) => {
+    const plan = await planFor(intent(over), en);
+    expect(plan.kind === "answer" && plan.text).toContain(message);
+  });
+
+  it("prices a case sale by the case size", async () => {
+    const plan = await planFor(intent({ type: "record_sale", item: "Maggi", item_id: 1, qty: 1, unit: "case" }), en);
+    expect(plan.kind === "confirm" && plan.text).toContain("₹672");
+  });
+
+  it("refuses a unit the item is not sold in, before asking to confirm", async () => {
+    const sale = await planFor(intent({ type: "record_sale", item: "Maggi", item_id: 1, qty: 2, unit: "kg" }), en);
+    expect(sale.kind === "answer" && sale.text).toContain("is sold in packet");
+    const order = await planFor(intent({ type: "place_order", items: [{ item: "Maggi", item_id: 1, qty: 2, unit: "kg" }] }), en);
+    expect(order.kind).toBe("answer");
+  });
+
+  it("returns unknown for unknown", async () => {
+    expect(await planFor(intent({}), en)).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("languages", () => {
+  const udhaar = intent({ type: "add_credit", customer: "Ramesh Kumar", customer_id: 1, amount: 520 });
+
+  it.each([
+    [hi, "Ramesh Kumar के खाते में ₹520 उधार जोड़ना है?", "520 रुपये"],
+    [ta, "Ramesh Kumar கணக்கில் ₹520 கடன் சேர்க்கவா?", "520 ரூபாய்"],
+  ])("asks and speaks in the chosen language", async (t, shown, spoken) => {
+    const plan = await planFor(udhaar, t);
+    expect(plan.kind === "confirm" && plan.text).toBe(shown);
+    expect(plan.kind === "confirm" && plan.speech).toContain(spoken);
+  });
+
+  it("speaks the summary with whole rupees", () => {
+    const summary = { total_sales: 100.4, cash: 60, upi: 40, credit: 0, udhaar_given: 0, payments_collected: 0, total_outstanding: 5, recent_activity: [] };
+    expect(summarySpeech(summary, en)).toContain("100 rupees");
+    expect(summarySpeech(summary, ta)).toContain("100 ரூபாய்");
+  });
+});
