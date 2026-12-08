@@ -1,7 +1,10 @@
 """Offline parser: keywords + number words + fuzzy name matching."""
 
+import re
+
 from . import tamil
 from .base import Intent, OrderLine, Parser, ShopContext
+from .phrases import phrase_intent
 from .matching import HONORIFICS, apply_shop_words, customer_keys, find_entities, item_keys
 from .numbers import MULTIPLIERS, UNITS, is_number, replace_number_words
 from .text import normalize
@@ -33,6 +36,13 @@ ENGLISH_SUMMARY = {"earn", "earned", "earnings"}
 ENGLISH_WORDS = {"add", "added", "give", "on", "a", "an", "account", "from", "i", "me", "my", "we", "what", "show",
                  "tell", "does", "did", "back", "money", "amount", "there", "todays", "new", "all", "got", "at",
                  "pay", "pays", "yesterday", "unclearnumber"}
+PRICE_WORDS = {"price", "rate", "daam", "dam", "bhav", "kimat", "keemat"}
+ARRIVED_WORDS = {"aaya", "aaye", "aya", "aayi", "received", "arrived", "restock", "restocked", "came"}
+SETTING_WORDS = {"set", "update", "change", "badlo", "badal", "rakho", "karo", "kar", "make"}
+ASKING_WORDS = {"kitna", "kitni", "kitne", "how", "much", "many", "what", "batao"}
+NEW_PRODUCT = re.compile(r"^(?:add )?(?:a )?(?:new|naya|nayi) (?:product|item|saman|samaan) (?P<name>.+?)"
+                         r"(?: (?:price|rate|daam) (?P<price>\d+(?:\.\d+)?)(?: (?:rupaye|rupees|rs))?)?"
+                         r"(?: (?:stock|quantity|qty) (?P<qty>\d+(?:\.\d+)?)(?: (?P<unit>[a-z]+))?)?(?: add)?(?: karo)?$")
 RUPEE_WORDS = {"rupaye", "rupay", "rupees", "rupee", "rupaiya", "rupiya", "rupya"}
 SUMMARY_WORDS = {"hisaab", "hisab", "kamaya", "kamai", "kamaaya", "summary", "bikri", "sale", "sales", "report"}
 
@@ -49,6 +59,7 @@ KEYWORDS = (
     ORDER_WORDS | SALE_WORDS | CREDIT_WORDS | PAID_WORDS | GAVE_WORDS | BALANCE_WORDS | STOCK_WORDS | SUMMARY_WORDS
     | set(UNIT_WORDS) | FILLERS | NEGATIONS
     | ENGLISH_BALANCE | ENGLISH_STOCK | ENGLISH_SUMMARY | ENGLISH_WORDS
+    | PRICE_WORDS | ARRIVED_WORDS | SETTING_WORDS
     | {"ka", "ki", "ke", "ko", "ne", "se", "mein", "me", "main", "par", "pe", "hai", "hain", "tha", "kar", "karo",
        "karna", "karein", "kiye", "kiya", "do", "dena", "aur", "and", "aaj", "today", "batao", "bataiye", "bata",
        "dikhao", "rupaye", "rupay", "rupees", "rupee", "rs", "kya", "abhi", "wala", "wale", "total", "mera",
@@ -57,8 +68,23 @@ KEYWORDS = (
 )
 
 
+BILL_ADD = re.compile(r"^(?:the )?customer (?:wants|needs|asks for|is asking for|is buying|took)\b|^(?:new )?bill\b"
+                      r"|\b(?:to|in) the (?:bill|list)$|\bbill (?:mein|me) (?:jodo|daalo|likho)$|பில்(?:லில்|ல) (?:சேர்|போடு)", re.IGNORECASE)
+BILL_REMOVE = re.compile(r"^(?:please )?(?:remove|take out|drop)\b(?!.*\bproduct\b)|\b(?:hata do|nikal do)$|(?:எடுத்துடு|நீக்கு)$", re.IGNORECASE)
+BILL_SET = re.compile(r"^(?:please )?(?:change|make)\b(?!.*\b(?:price|stock|rate)\b)", re.IGNORECASE)
+
+
+def bill_op(text: str) -> str | None:
+    """Words that only make sense about the list a customer is buying from."""
+    said = " ".join(text.split()).strip(" .!?।")
+    return next((op for op, pattern in (("add", BILL_ADD), ("remove", BILL_REMOVE), ("set", BILL_SET))
+                 if pattern.search(said)), None)
+
+
 class RuleParser(Parser):
     def parse(self, text: str, context: ShopContext) -> Intent:
+        if direct := phrase_intent(text):
+            return direct
         # Tamil spellings of known names first, then everything to Latin.
         names = [c.name for c in context.customers] + [i.name for i in context.items]
         clean = normalize(tamil.resolve_names(text, names))
@@ -95,7 +121,16 @@ class RuleParser(Parser):
 
         def money_intent(kind: str) -> Intent:
             name = customer or self._unknown_name(tokens, blocked, item_positions)
-            return Intent(type=kind, customer=name, amount=amount,
+            goods, money = {}, amount
+            if kind == "add_credit" and item:
+                # "2 Maggi" is a quantity, not two rupees; "50 rupaye ka cheeni" is money, not 50 kilos.
+                rupees = bool(words & {"rupee", "rupees", "rupaye", "rupay", "rupya", "rupiya", "rs", "rupaiye"})
+                qty, unit = self._quantity(tokens, 0, len(tokens))
+                if not (rupees and qty == amount):
+                    goods = {"item": item.name, "qty": qty, "unit": unit}
+                    if qty == amount:
+                        money = None  # priced from the product list
+            return Intent(type=kind, customer=name, amount=money, **goods,
                           confidence=0.95 if customer else 0.6 if name else 0.3)
 
         def balance_intent() -> Intent:
@@ -105,6 +140,15 @@ class RuleParser(Parser):
         # "udhaar mat likho" must never record anything.
         if words & NEGATIONS and (has_number or words & (ORDER_WORDS | SALE_WORDS | PAID_WORDS | WRITE_WORDS)):
             return Intent()
+
+        product = self._product_command(tokens, words, item, amount, customer)
+        if product:
+            return product
+
+        if items and (op := bill_op(text)):
+            lines = self._order_lines(tokens, items, item_names)
+            if lines and (op != "set" or any(is_number(t) for t in tokens)):
+                return Intent(type="bill", bill_op=op, items=lines, confidence=0.9)
 
         if words & ORDER_WORDS:
             lines = self._order_lines(tokens, items, item_names)
@@ -156,6 +200,26 @@ class RuleParser(Parser):
                 return Intent(type="daily_summary", confidence=0.7)
 
         return Intent()
+
+    def _product_command(self, tokens, words, item, amount, customer) -> Intent | None:
+        """New product, stock arrived, stock correction, new price."""
+        new = NEW_PRODUCT.match(" ".join(tokens))
+        if new:
+            return Intent(type="add_product", item=new["name"].title(),
+                          price=float(new["price"]) if new["price"] else None,
+                          qty=float(new["qty"]) if new["qty"] else None,
+                          unit=UNIT_WORDS.get(new["unit"] or ""), confidence=0.9)
+        numbers = [float(t) for t in tokens if is_number(t)]
+        if not item or not numbers or customer or words & (SALE_WORDS | ORDER_WORDS | ASKING_WORDS | {"udhaar", "udhar"}):
+            return None
+        qty, unit = self._quantity(tokens, 0, len(tokens))
+        if words & PRICE_WORDS:
+            return Intent(type="set_price", item=item.name, price=numbers[-1], confidence=0.9)
+        if words & ARRIVED_WORDS or ({"add", "stock"} <= words):
+            return Intent(type="add_stock", item=item.name, qty=qty, unit=unit, confidence=0.9)
+        if "stock" in words and words & SETTING_WORDS:
+            return Intent(type="set_stock", item=item.name, qty=qty, unit=unit, confidence=0.9)
+        return None
 
     @staticmethod
     def _has_extra_name(tokens: list[str], match, blocked: set[str]) -> bool:

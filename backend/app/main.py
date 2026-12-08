@@ -1,5 +1,6 @@
 """Kanakku Pillai API."""
 
+import asyncio
 import logging
 import os
 
@@ -11,11 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlmodel import Session
 
+from .auth import admin_user, master_user, current_user, record
+from .backup import backup_daily
 from .db import create_tables, engine, get_session
 from .ledger import protect, unprotect
 from .i18n import get_lang, language_of, tr
 from .parser import server_key
-from .routers import customers, items, orders, parse, shop_words, summary, upi, export
+from .routers import customers, items, orders, parse, shop_words, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
 from .seed import reset_data, seed_if_empty
 
 
@@ -31,9 +34,13 @@ if not _log.handlers:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     create_tables()
-    with Session(engine) as session:
-        seed_if_empty(session)
+    # Sample data is only added when asked for; a real shop starts empty.
+    if os.getenv("SEED_DEMO", "").strip() == "1":
+        with Session(engine) as session:
+            seed_if_empty(session)
+    backups = asyncio.create_task(backup_daily())
     yield
+    backups.cancel()
 
 
 app = FastAPI(title="Kanakku Pillai API", lifespan=lifespan)
@@ -65,9 +72,15 @@ app.add_middleware(
     allow_origins=APP_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
-for module in (parse, customers, items, orders, summary, upi, shop_words, export):
+# Everything about the shop needs a signed-in, approved user.
+for module in (parse, customers, items, shop_words):
+    app.include_router(module.router, dependencies=[Depends(current_user)])
+for module in (orders, export, summary, upi):  # money totals and the demo payment are the owner's
+    app.include_router(module.router, dependencies=[Depends(admin_user)])
+for module in (auth, chat, dashboard, notes, products, purchases, live):  # these check access themselves
     app.include_router(module.router)
 
 
@@ -82,12 +95,14 @@ def health():
 
 
 @app.post("/reset", tags=["admin"])
-def reset(session: Session = Depends(get_session), lang: str = Depends(get_lang)):
+def reset(session: Session = Depends(get_session), lang: str = Depends(get_lang), _=Depends(master_user)):
     if not reset_allowed():
         raise HTTPException(403, tr(lang, "reset_off"))
     unprotect(engine)
     try:
         reset_data(session)
+        record(session, "demo_reset")
+        session.commit()
     finally:
         protect(engine)
     return {"ok": True}

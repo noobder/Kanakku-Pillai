@@ -1,6 +1,8 @@
-import { CheckCircle2, MessageCircle, Phone, Send } from "lucide-react";
+import { CheckCircle2, MessageCircle, Send } from "lucide-react";
 import { useState } from "react";
-import { Card, ErrorNote, Loading, SectionTitle } from "../components/ui";
+import Restock from "../components/Restock";
+import Suppliers from "../components/Suppliers";
+import { Card, ErrorNote, SectionTitle } from "../components/ui";
 import { api, type Order } from "../lib/api";
 import { num, when } from "../lib/format";
 import { languageInfo, useI18n } from "../lib/i18n";
@@ -8,7 +10,6 @@ import { useData } from "../lib/useData";
 
 export default function OrderPage({ version, onChanged }: { version: number; onChanged: () => void }) {
   const { lang, t } = useI18n();
-  const distributors = useData(api.distributors, [version]);
   const orders = useData(api.orders, [version]);
   const [error, setError] = useState<string>();
 
@@ -24,19 +25,10 @@ export default function OrderPage({ version, onChanged }: { version: number; onC
 
   return (
     <div>
-      <ErrorNote message={error ?? distributors.error ?? orders.error} />
-      <h2 className="mb-2 text-lg font-bold">{t.distributors}</h2>
-      {!distributors.data && !distributors.error && <Loading />}
-      <div className="grid gap-2 md:grid-cols-3 lg:gap-3">
-        {distributors.data?.map((d) => (
-          <Card key={d.id}>
-            <p className="text-lg font-bold">{d.name}</p>
-            <a href={`tel:+${d.phone}`} className="my-1 inline-flex min-h-9 items-center gap-2 font-medium text-brand-dark">
-              <Phone className="size-4" /> +{d.phone}
-            </a>
-            <p className="text-sm text-slate-600">{d.items.join(", ")}</p>
-          </Card>
-        ))}
+      <ErrorNote message={error ?? orders.error} />
+      <Restock version={version} onChanged={onChanged} />
+      <div className="mt-6">
+        <Suppliers version={version} onChanged={onChanged} />
       </div>
 
       <SectionTitle>{t.pastOrders}</SectionTitle>

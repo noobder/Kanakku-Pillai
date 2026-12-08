@@ -73,7 +73,7 @@ function History({ customer, version, onBack }: { customer: Customer; version: n
   );
 }
 
-export default function UdhaarPage({ version, onChanged }: { version: number; onChanged: () => void }) {
+export default function UdhaarPage({ version, onChanged, adding }: { version: number; onChanged: () => void; adding?: boolean }) {
   const { t } = useI18n();
   const [openId, setOpenId] = useState<number>();
   const { data, error } = useData(api.customers, [version]);
@@ -93,7 +93,7 @@ export default function UdhaarPage({ version, onChanged }: { version: number; on
       )}
       {data && (
         <div className="mb-3 grid grid-cols-1 items-start gap-2 [overflow-wrap:anywhere] md:grid-cols-2 lg:max-w-3xl">
-          <AddCustomer onAdded={onChanged} />
+          <AddCustomer onAdded={onChanged} startOpen={adding} />
           <ExcelButton />
         </div>
       )}

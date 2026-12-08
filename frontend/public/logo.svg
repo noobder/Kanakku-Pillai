@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Kanakku Pillai">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#14B8A6"/>
-      <stop offset="1" stop-color="#115E59"/>
+      <stop offset="0" stop-color="#2C353F"/>
+      <stop offset="1" stop-color="#101418"/>
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="30" fill="url(#bg)"/>
@@ -16,8 +16,8 @@
   </g>
   <!-- accounts: an open ledger -->
   <path d="M18 64c17-6 33-4 46 6 13-10 29-12 46-6v42c-17-5-33-3-46 7-13-10-29-12-46-7z" fill="#FFFFFF"/>
-  <path d="M64 70v43" stroke="#99F6E4" stroke-width="4"/>
-  <g stroke="#0F766E" stroke-width="4.5" stroke-linecap="round" fill="none">
+  <path d="M64 70v43" stroke="#FDE68A" stroke-width="4"/>
+  <g stroke="#1A2027" stroke-width="4.5" stroke-linecap="round" fill="none">
     <path d="M28 77c9-2 18-1 26 3"/>
     <path d="M28 88c9-2 18-1 26 3"/>
     <path d="M28 99c9-2 14-1 20 1"/>

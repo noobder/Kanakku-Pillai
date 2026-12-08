@@ -38,6 +38,7 @@ class Distributor(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     phone: str
+    upi_id: str = Field(default="")  # to pay the salesperson
 
 
 class Item(SQLModel, table=True):
@@ -52,6 +53,8 @@ class Item(SQLModel, table=True):
     case_size: int = 1  # how many units come in one case / peti
     aliases: str = ""  # comma separated
     distributor_id: int = Field(foreign_key="distributors.id")
+    active: bool = Field(default=True)  # removed products are hidden, never deleted
+    reorder_level: float = Field(default=0)  # warn when stock falls to this (0: use daily sales only)
 
 
 class Sale(SQLModel, table=True):
@@ -83,3 +86,79 @@ class ShopWord(SQLModel, table=True):
     word: str
     target_type: str  # "customer" | "item"
     target_id: int
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    username: str = Field(index=True, unique=True)
+    password_hash: str
+    role: str  # "master" | "admin" | "employee"
+    status: str  # "active" | "pending" | "rejected" | "disabled"
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class AuthSession(SQLModel, table=True):
+    __tablename__ = "auth_sessions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(index=True)
+    user_id: int = Field(foreign_key="users.id")
+    expires_at: NaiveDatetime
+
+
+class Activity(SQLModel, table=True):
+    """Who did what. Append-only, like the ledger."""
+
+    __tablename__ = "activity"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: Optional[int] = None
+    user_name: str
+    action: str
+    detail: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+
+
+class Purchase(SQLModel, table=True):
+    """A restock order. It changes as it moves along, and every step is in the activity log."""
+
+    __tablename__ = "purchases"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    distributor_id: int = Field(foreign_key="distributors.id")
+    status: str = Field(default="draft", index=True)  # draft, rates, approved, confirmed, received, cancelled
+    lines: list = Field(default_factory=list, sa_column=Column(JSON))
+    pay_mode: Optional[str] = None  # "upi" | "later"
+    paid: bool = False
+    source: str = "manual"  # "auto": drafted when stock ran low
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+    updated_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class Note(SQLModel, table=True):
+    """A message an employee leaves for the owner."""
+
+    __tablename__ = "notes"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id")
+    user_name: str
+    text: str
+    done: bool = False
+    created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+
+
+class ChatMessage(SQLModel, table=True):
+    """One line of a conversation with Kanakku Pillai, kept as the transcript."""
+
+    __tablename__ = "chat_messages"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    user_name: str
+    who: str  # "you" | "ai"
+    text: str
+    created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)

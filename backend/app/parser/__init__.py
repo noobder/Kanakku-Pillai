@@ -4,10 +4,12 @@ import logging
 import os
 from typing import Callable
 
+from .. import news
 from .base import Intent, ShopContext
 from .gemini_parser import GeminiError, GeminiParser
-from .matching import match_customer, match_item
+from .matching import match_customer, match_item, namesakes
 from .rule_parser import RuleParser
+from .text import normalize
 
 log = logging.getLogger("kanakku.parser")
 
@@ -19,11 +21,28 @@ def server_key() -> str:
 
 def resolve(intent: Intent, context: ShopContext) -> Intent:
     """Attach database ids and canonical names; convert grams to kg."""
-    if intent.customer:
+    if intent.customer and intent.type != "add_customer":
+        several = namesakes(intent.customer, context)
+        digits = "".join(c for c in intent.phone or "" if c.isdigit())
+        if several and len(digits) >= 3:
+            narrowed = [c for c in several if c.phone.endswith(digits[-10:])]
+            if len(narrowed) == 1:
+                intent.customer, intent.customer_id = narrowed[0].name, narrowed[0].id
+                several = []
+        elif several:
+            intent.candidates = [c.id for c in several]
+        if several:
+            intent.candidates = [c.id for c in several]
+    if intent.customer and not intent.customer_id and not intent.candidates:
         customer = match_customer(intent.customer, context)
         if customer:
             intent.customer, intent.customer_id = customer.name, customer.id
-    if intent.item:
+    if intent.item and intent.type == "add_product":
+        # A new product is "already there" only on an exact name: "Maggi Masala" is not "Maggi".
+        same = next((i for i in context.items if normalize(i.name) == normalize(intent.item)), None)
+        if same:
+            intent.item, intent.item_id = same.name, same.id
+    elif intent.item:
         item = match_item(intent.item, context)
         if item:
             intent.item, intent.item_id = item.name, item.id
@@ -50,7 +69,10 @@ def parse_command(text: str, context: ShopContext, api_key: str | None = None,
             gemini = GeminiParser(key, language, history)
             intent = resolve(gemini.parse(text, context), context)
             if intent.type == "question" and snapshot:
-                intent.reply = gemini.answer(text, snapshot())  # figures are sent only for questions
+                data = snapshot()  # figures are sent only for questions
+                if news.ASKS_NEWS.search(text):
+                    data = {**data, "news": news.news_for_ai(news.topic_of(text), language or "en-IN")}
+                intent.reply = gemini.answer(text, data)
             log.info("gemini intent=%s confidence=%.2f", intent.type, intent.confidence)
             return intent
         except GeminiError as error:

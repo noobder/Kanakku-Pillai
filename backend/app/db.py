@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine
 
 from .ledger import protect
@@ -18,7 +19,22 @@ engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
 def create_tables() -> None:
     SQLModel.metadata.create_all(engine)
+    migrate()
     protect(engine)
+
+
+# Columns added after the first release: (table, column, definition). Existing data is kept.
+ADDED_COLUMNS = [("items", "active", "BOOLEAN NOT NULL DEFAULT 1"),
+                 ("items", "reorder_level", "FLOAT NOT NULL DEFAULT 0"),
+                 ("distributors", "upi_id", "VARCHAR NOT NULL DEFAULT ''")]
+
+
+def migrate() -> None:
+    with engine.begin() as connection:
+        for table, column, definition in ADDED_COLUMNS:
+            existing = {row[1] for row in connection.execute(text(f"PRAGMA table_info({table})"))}
+            if column not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
 
 
 def get_session():

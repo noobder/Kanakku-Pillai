@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { inr } from "../lib/format";
 import { useI18n } from "../lib/i18n";
-import { speak } from "../lib/voice";
 
 interface Toast {
   ok: boolean;
@@ -11,9 +10,9 @@ interface Toast {
   detail?: string;
 }
 
-/** Floating button that fakes an incoming UPI payment, with a speaker-box announcement. */
+/** A button under the page that fakes an incoming UPI payment, with a speaker-box announcement. */
 export default function UpiSimulator({ onChanged }: { onChanged: () => void }) {
-  const { lang, t } = useI18n();
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>();
 
@@ -27,7 +26,6 @@ export default function UpiSimulator({ onChanged }: { onChanged: () => void }) {
     setBusy(true);
     try {
       const result = await api.simulateUpi();
-      void speak(t.upiSpeech(result.app, result.amount), lang);
       setToast({
         ok: true,
         title: t.upiToast(result.customer.name, inr(result.amount)),
@@ -56,12 +54,12 @@ export default function UpiSimulator({ onChanged }: { onChanged: () => void }) {
           </div>
         </div>
       )}
-      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-20 mx-auto flex max-w-md justify-end px-3 md:max-w-3xl lg:bottom-6 lg:left-60 lg:max-w-none lg:px-8">
+      <div className="mx-auto flex max-w-md justify-end px-4 pb-4 md:max-w-3xl lg:max-w-[1400px] lg:px-8">
         <button
           onClick={() => void simulate()}
           disabled={busy}
           data-testid="upi"
-          className="pointer-events-auto flex min-h-11 items-center gap-1.5 rounded-full bg-slate-900 px-3 text-xs font-bold text-white shadow-lg disabled:opacity-60"
+          className="flex min-h-11 items-center gap-1.5 rounded-full bg-slate-900 px-3 text-xs font-bold text-white shadow-lg disabled:opacity-60"
         >
           <IndianRupee className="size-5 text-green-400" />
           {busy ? t.upiBusy : t.upiButton}

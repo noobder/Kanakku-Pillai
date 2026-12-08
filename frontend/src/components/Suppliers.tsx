@@ -1,0 +1,88 @@
+import { Pencil, Phone, UserPlus } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Card, ErrorNote, Loading } from "./ui";
+import { api, type Supplier } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { useData } from "../lib/useData";
+
+const FIELD = "min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-brand";
+
+function SupplierForm({ supplier, onDone, onCancel }: { supplier?: Supplier; onDone: () => void; onCancel: () => void }) {
+  const { t } = useI18n();
+  const r = t.restock;
+  const [values, setValues] = useState({ name: supplier?.name ?? "", phone: supplier?.phone ?? "", upi_id: supplier?.upi_id ?? "" });
+  const [error, setError] = useState<string>();
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api.saveSupplier(values, supplier?.id);
+      onDone();
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="space-y-2 rounded-2xl border-2 border-brand bg-white p-3">
+      <input required maxLength={60} value={values.name} onChange={(e) => setValues({ ...values, name: e.target.value })} placeholder={r.salesName} aria-label={r.salesName} className={FIELD} />
+      <input type="tel" maxLength={25} value={values.phone} onChange={(e) => setValues({ ...values, phone: e.target.value })} placeholder={r.salesPhone} aria-label={r.salesPhone} className={FIELD} />
+      <input maxLength={80} value={values.upi_id} onChange={(e) => setValues({ ...values, upi_id: e.target.value })} placeholder={r.salesUpi} aria-label={r.salesUpi} autoCapitalize="none" className={FIELD} />
+      <ErrorNote message={error} />
+      <div className="grid grid-cols-2 gap-2">
+        <button type="submit" className="min-h-12 rounded-xl bg-green-700 font-bold text-white">{t.products.save}</button>
+        <button type="button" onClick={onCancel} className="min-h-12 rounded-xl border-2 border-slate-300 font-bold">{t.cancel}</button>
+      </div>
+    </form>
+  );
+}
+
+/** The salespeople the shop buys from: different people for different products. */
+export default function Suppliers({ version, onChanged }: { version: number; onChanged: () => void }) {
+  const { t } = useI18n();
+  const r = t.restock;
+  const { data, error } = useData(api.suppliers, [version]);
+  const [editing, setEditing] = useState<Supplier | "new">();
+  const done = () => {
+    setEditing(undefined);
+    onChanged();
+  };
+
+  return (
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold">{r.salespeople}</h2>
+        <button onClick={() => setEditing("new")} className="flex min-h-11 items-center gap-2 rounded-xl border-2 border-brand bg-white px-3 font-bold text-brand-dark">
+          <UserPlus className="size-5" /> {r.addSales}
+        </button>
+      </div>
+      <p className="text-sm text-slate-600">{r.salesHint}</p>
+      {editing === "new" && <SupplierForm onDone={done} onCancel={() => setEditing(undefined)} />}
+      <ErrorNote message={error} />
+      {!data && !error && <Loading />}
+      <div className="grid gap-2 md:grid-cols-3 lg:gap-3">
+        {data?.map((s) =>
+          editing !== "new" && editing?.id === s.id ? (
+            <SupplierForm key={s.id} supplier={s} onDone={done} onCancel={() => setEditing(undefined)} />
+          ) : (
+            <Card key={s.id}>
+              <div className="flex items-start justify-between gap-2">
+                <p className="min-w-0 break-words text-lg font-bold">{s.name}</p>
+                <button onClick={() => setEditing(s)} aria-label={`${t.products.edit}: ${s.name}`} className="flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-slate-100">
+                  <Pencil className="size-5" />
+                </button>
+              </div>
+              {s.phone && (
+                <a href={`tel:+${s.phone}`} className="inline-flex min-h-9 items-center gap-2 font-medium text-brand-dark">
+                  <Phone className="size-4" /> +{s.phone}
+                </a>
+              )}
+              {s.upi_id && <p className="break-all text-sm font-medium">UPI: {s.upi_id}</p>}
+              <p className="text-sm text-slate-600">{s.items.join(", ") || r.noItems}</p>
+            </Card>
+          ),
+        )}
+      </div>
+    </section>
+  );
+}

@@ -28,3 +28,7 @@ export function dayLabel(date: string, locale: string, todayWord: string): strin
 
 export const whatsappUrl = (phone: string, message: string) =>
   `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+
+/** "Sun, 20 Dec": a weekday alone is unclear more than a week ahead. */
+export const dateLabel = (iso: string, locale: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });

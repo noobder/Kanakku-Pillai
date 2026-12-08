@@ -51,7 +51,7 @@ def test_credit_and_payment_change_balance_and_summary(client):
 
 
 def test_new_khata_and_validation(client):
-    ok = client.post("/transactions", json={"customer_name": "Mohan", "type": "udhaar", "amount": 100})
+    ok = client.post("/transactions", json={"customer_name": "Mohan", "customer_phone": "9000000011", "type": "udhaar", "amount": 100})
     assert ok.json()["customer"]["balance"] == 100
     assert client.post("/transactions", json={"customer_name": "Nobody", "type": "payment", "amount": 5}).status_code == 404
     assert client.post("/transactions", json={"type": "udhaar", "amount": 5}).status_code == 422

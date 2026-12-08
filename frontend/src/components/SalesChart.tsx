@@ -24,11 +24,11 @@ export default function SalesChart({ days }: { days: DaySales[] }) {
     <div className="h-60" role="img" aria-label={t.chartLabel}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={rows} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
-          <CartesianGrid vertical={false} stroke="#e2e8f0" />
-          <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "#94a3b8" }} tick={{ fontSize: 12, fill: "#475569" }} interval={0} />
-          <YAxis width={44} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "#475569" }} tickFormatter={inrShort} />
-          <Tooltip content={Details} cursor={{ fill: "#e6f5f3" }} />
-          <Bar dataKey="total" fill="#0F766E" radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+          <CartesianGrid vertical={false} stroke="var(--color-slate-200)" />
+          <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--color-slate-400)" }} tick={{ fontSize: 12, fill: "var(--color-slate-600)" }} interval={0} />
+          <YAxis width={44} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "var(--color-slate-600)" }} tickFormatter={inrShort} />
+          <Tooltip content={Details} cursor={{ fill: "var(--color-slate-100)" }} />
+          <Bar dataKey="total" fill="var(--color-brand)" radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </div>

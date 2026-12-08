@@ -54,6 +54,8 @@ _DEVANAGARI_0_99 = (
 ).split()
 assert len(_DEVANAGARI_0_99) == len(HINDI_0_99) == 100
 WORDS.update(zip(_DEVANAGARI_0_99, HINDI_0_99))
+WORDS.update({"दाम": "price", "रेट": "price", "कीमत": "price", "भाव": "price", "नया": "naya", "सामान": "saman",
+              "आया": "aaya", "आये": "aaye", "आए": "aaye"})
 WORDS.update({"साढ़े": "saade", "साढे": "saade", "सवा": "sava", "पौने": "paune", "पाव": "paav",
               "मत": "mat", "कुल": "kul", "टोटल": "total"})
 

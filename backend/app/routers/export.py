@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.worksheet import Worksheet
 from sqlmodel import Session, select
 
+from ..auth import record
 from ..db import get_session
 from ..i18n import language_of, tr
 from ..models import Customer, Transaction
@@ -110,7 +111,10 @@ def _download(content: bytes, name: str) -> Response:
 @router.get("/customers.xlsx")
 def all_customers(lang: Optional[str] = None, session: Session = Depends(get_session)):
     customers = session.exec(select(Customer).order_by(Customer.name)).all()
-    return _download(build(session, customers, language_of(lang)), "kanakku-pillai-all-customers")
+    content = build(session, customers, language_of(lang))
+    record(session, "export", customers="all")
+    session.commit()
+    return _download(content, "kanakku-pillai-all-customers")
 
 
 @router.get("/customers/{customer_id}.xlsx")
@@ -119,4 +123,7 @@ def one_customer(customer_id: int, lang: Optional[str] = None, session: Session 
     if not customer:
         raise HTTPException(404, tr(language_of(lang), "customer_not_found"))
     slug = re.sub(r"[^a-z0-9]+", "-", customer.name.lower()).strip("-")[:40] or f"customer-{customer.id}"
-    return _download(build(session, [customer], language_of(lang)), f"kanakku-pillai-{slug}")
+    content = build(session, [customer], language_of(lang))
+    record(session, "export", customers=customer.name)
+    session.commit()
+    return _download(content, f"kanakku-pillai-{slug}")

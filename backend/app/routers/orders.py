@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from ..auth import record
 from ..db import get_session
 from ..i18n import ORDER_MESSAGE, get_lang, tr, unit_name
 from ..models import Distributor, Item, Order
@@ -44,7 +45,7 @@ def order_out(session: Session, order: Order, lang: str) -> dict:
 
 @router.get("/distributors")
 def list_distributors(session: Session = Depends(get_session)):
-    items = session.exec(select(Item).order_by(Item.name)).all()
+    items = session.exec(select(Item).where(Item.active).order_by(Item.name)).all()
     return [
         {**d.model_dump(), "items": [i.name for i in items if i.distributor_id == d.id]}
         for d in session.exec(select(Distributor).order_by(Distributor.id)).all()
@@ -72,6 +73,7 @@ def create_orders(body: OrderIn, session: Session = Depends(get_session), lang: 
         entry["qty"] += line.qty  # the same item said twice becomes one line
     orders = [Order(distributor_id=d, lines=list(lines.values())) for d, lines in grouped.items()]
     session.add_all(orders)
+    record(session, "order", items=[f"{line['name']} {line['qty']:g} {line['unit']}" for o in orders for line in o.lines])
     session.commit()
     return [order_out(session, o, lang) for o in orders]
 
@@ -84,6 +86,7 @@ def update_order(order_id: int, body: OrderPatch, session: Session = Depends(get
         raise HTTPException(404, tr(lang, "order_not_found"))
     order.status = body.status
     session.add(order)
+    record(session, "order_status", status=body.status, order=order.id)
     session.commit()
     session.refresh(order)
     return order_out(session, order, lang)

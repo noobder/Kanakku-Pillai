@@ -10,6 +10,7 @@ sales, tracks stock, prepares distributor orders and sums up the day.
 are understood.
 
 - `frontend/`: Vite, React, TypeScript, Tailwind CSS, Web Speech API, Recharts
+- [docs/](docs/ARCHITECTURE.md): architecture, workflow and finals runbook
 - `backend/`: FastAPI, SQLModel/SQLite, Google Gemini for understanding, with an offline rule-based fallback
 
 ## Run with Docker (quickest)
@@ -106,17 +107,22 @@ $env:GEMINI_API_KEY = "your-key"
 .venv\Scripts\python scripts\check_gemini.py
 ```
 
-## Trial: speech-to-speech with Gemini Live
+## Talk with Gemini (speech-to-speech)
 
-Not part of the app yet. With `GEMINI_API_KEY` in `backend/.env`:
+With a Gemini key, the **Speak** tab offers **Talk with Gemini**: tap once, speak, and Gemini (`gemini-3.8-live`)
+answers aloud. Say "yes" or "no" to its confirm question, or tap the buttons. It switches to the **Simple mic**
+automatically if Gemini cannot be reached, and typing always works. Wait for **Listening** before speaking: the mic
+is ignored while Gemini talks.
+
+Check the whole chain before a demo (real call on your key, saves nothing):
 
 ```powershell
 cd backend
-.venv\Scripts\python scripts	ry_gemini_live.py
+.venv\Scripts\python scripts\preflight.py
 ```
 
-It speaks a test sentence to `gemini-3.8-live` and saves the spoken answer to `backend/live-reply.wav`. Only two
-made-up names are sent.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why it cannot save on its own, and
+[docs/FINALS.md](docs/FINALS.md) for the demo runbook.
 
 ## Voice
 
@@ -149,6 +155,44 @@ To point the frontend at another backend, set `VITE_API_URL` in `frontend/.env`.
 browser requests from `localhost:5173` / `127.0.0.1:5173`; edit `app/main.py` to add other origins. To demo on a
 real phone you would also need HTTPS, because browsers block the mic on plain-HTTP network addresses.
 Chrome's device toolbar (390 px) is the simple way to show the phone layout.
+
+## Accounts: the master admin
+
+- **The first account created becomes the master admin.** Create it yourself before anyone else opens the app.
+- Anyone who registers later waits until the master presses **Approve** (home screen or Settings). The master can also
+  block someone, which signs them out at once.
+- Only the master sees **People with access** and **What is happening** (who did what, including sign-ins, price and
+  stock changes, sales and downloads). The activity log cannot be edited.
+- Forgot a password? On this computer: `docker compose exec backend python -m app.reset_password USERNAME`
+
+## Products
+
+- **Upload your list:** Products → *Upload list* → *Get the template*. Fill it, choose the file, check the preview,
+  then save. Only **Name** and **Price** are required; empty cells keep the current value of an existing product.
+- Add, edit or remove one product by hand, or by voice: "set price of Maggi to 15", "add 50 Maggi to stock",
+  "new product Jeera price 40". Every change is shown for confirmation first.
+- **Stock warnings:** set *Warn me below* for a product. When a sale takes it there, or it sells out, the app says so
+  at once, shows a red count on the Products tab, lists it on the home screen and offers a one-tap order.
+
+## Restocking and salespeople
+
+1. **Orders → Salespeople:** add each one with phone and UPI ID. Choose the supplier when editing a product.
+2. When stock runs low, a **draft order** appears (or press *Check low stock*).
+3. Get today's rates: *Ask on WhatsApp*, *Call myself*, or a **practice call**. Type or correct the rates and
+   **Approve**. Any later edit needs approval again.
+4. Confirm with the salesperson, choose **Pay by UPI** or **Pay later**, then *Salesperson confirmed*.
+5. Pay by scanning the QR code, press *I have paid*. Press *Goods received* to add the stock.
+
+**The practice call is not a phone call.** With a Gemini key, Gemini speaks as the shop's assistant (it says it is an
+AI) and a person at the laptop plays the salesperson. It can only fill in what it heard; it cannot approve, order or
+pay. Real automatic phone calls would need a calling service, an Indian number and a hosted server.
+
+## A real shop
+
+- A new installation starts **empty**; the first sign-up can choose sample data instead.
+- To wipe a demo and start your real shop: `docker compose down -v` (deletes everything), then `docker compose up -d`.
+- The database is backed up every day inside the data volume (last 14 days). Copy the backups out regularly:
+  `docker compose cp backend:/data/backups ./backups`
 
 ## Your data: protected, and downloadable in Excel
 
@@ -205,7 +249,9 @@ npm run build                             # type-check + production build
 npm run test:e2e                          # browser tests in Google Chrome
 ```
 
-`npm run test:e2e` needs the app already running (Docker or both servers) and **resets the demo data**.
+`npm run test:e2e` needs a **throw-away** copy of the app, because it changes and resets data:
+`docker compose stop`, then `$env:SEED_DEMO="1"; $env:ALLOW_DEMO_RESET="1"; docker compose -p kp-test up -d --build`.
+Afterwards: `docker compose -p kp-test down -v` and `docker compose up -d`.
 It uses a fake microphone and speaker, so real recognition and voices still need a manual check.
 
 ## 2-minute demo script
@@ -245,4 +291,4 @@ Tips:
 - A command with "mat" / "don't" records nothing.
 - Stock cannot go below zero, and a unit the item is not sold in (kg of Maggi) is refused.
 
-The API refuses changes from other websites, but there is no login or access control: this is a local prototype, so do not expose the backend to the internet.
+The API refuses changes from other websites, but keep it on this computer: this is a local prototype, so do not expose the backend to the internet.

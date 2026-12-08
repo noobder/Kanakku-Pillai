@@ -1,11 +1,18 @@
-import { BookOpenText, ChartColumn, House, Mic, Package, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { BookOpenText, ChartColumn, House, LayoutDashboard, MessageSquareText, Package, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import ThemeToggle from "./components/ThemeToggle";
 import UpiSimulator from "./components/UpiSimulator";
-import { apiBaseUrl, onConnectionChange } from "./lib/api";
+import { ErrorNote, Loading } from "./components/ui";
+import { api, apiBaseUrl, onConnectionChange } from "./lib/api";
+import { onTokenChange, token } from "./lib/session";
+import { EMPLOYEE_PAGES, RoleContext } from "./lib/role";
+import NotesPage from "./pages/NotesPage";
+import { useData } from "./lib/useData";
+import AuthPage from "./pages/AuthPage";
+import DashboardPage from "./pages/DashboardPage";
 import { I18nContext, LANGUAGE_STORE, LANGUAGES, storedLanguage, STRINGS, type Lang } from "./lib/i18n";
-import { onNotice, stopSpeaking, type Notice } from "./lib/voice";
+import { useGeminiProblem } from "./lib/geminiStatus";
 import HisaabPage from "./pages/HisaabPage";
-import HomePage from "./pages/HomePage";
 import OrderPage from "./pages/OrderPage";
 import StockPage from "./pages/StockPage";
 import UdhaarPage from "./pages/UdhaarPage";
@@ -16,7 +23,7 @@ export const APP_NAME = "Kanakku Pillai";
 
 const TABS = [
   { id: "home", icon: House },
-  { id: "bolo", icon: Mic },
+  { id: "dashboard", icon: LayoutDashboard },
   { id: "udhaar", icon: BookOpenText },
   { id: "stock", icon: Package },
   { id: "order", icon: Truck },
@@ -24,34 +31,58 @@ const TABS = [
 ] as const;
 
 /** "shabd" is the settings screen, opened from the header. */
-export type TabId = (typeof TABS)[number]["id"] | "shabd";
+export type TabId = (typeof TABS)[number]["id"] | "shabd" | "notes" | "bolo"; // "bolo" is the assistant, which lives on "home"
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("home");
+  const [intent, setIntent] = useState<"add-product" | "upload" | "add-customer" | "talk">();
+  // The assistant stays mounted behind other pages, so a conversation carries on while pages change.
+  const [talkRequest, setTalkRequest] = useState(0);
+  const open = useCallback((next: TabId, what?: "add-product" | "upload" | "add-customer" | "talk") => {
+    if (what === "talk") setTalkRequest((n) => n + 1);
+    setIntent(what);
+    setTab(next === "bolo" ? "home" : next);
+  }, []);
+  const signedIn = Boolean(useSyncExternalStore(onTokenChange, token));
   const [online, setOnline] = useState(true);
   // Bumping this makes every visible page reload its data.
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const me = useData(() => (signedIn ? api.me() : Promise.resolve(undefined)), [signedIn, version]);
+  const user = signedIn ? me.data : undefined;
+  // Red count on the Products tab: sold out or running low.
+  const stock = useData(() => (signedIn ? api.items() : Promise.resolve([])), [signedIn, version]);
+  const running = stock.data?.filter((item) => item.low_stock).length ?? 0;
+  const employee = user?.role === "employee";
+  const tabs = employee ? TABS.filter(({ id }) => EMPLOYEE_PAGES.includes(id)) : TABS;
+  const notes = useData(() => (signedIn ? api.notes() : Promise.resolve([])), [signedIn, version]);
+  const unread = employee ? 0 : (notes.data?.filter((note) => !note.done).length ?? 0);
+  // An employee has no dashboard.
+  useEffect(() => {
+    if (employee && !EMPLOYEE_PAGES.includes(tab)) setTab("home");
+  }, [employee, tab]);
+  // Pick up what others did on another screen.
+  useEffect(() => {
+    if (!signedIn || tab !== "dashboard") return;
+    const timer = window.setInterval(refresh, 30_000);
+    return () => window.clearInterval(timer);
+  }, [signedIn, tab, refresh]);
+  useEffect(() => {
+    if (!signedIn) setTab("home");
+  }, [signedIn]);
+
+  const geminiProblem = useGeminiProblem();
 
   const [lang, setLang] = useState<Lang>(storedLanguage);
   const t = STRINGS[lang];
   function changeLanguage(next: Lang) {
     localStorage.setItem(LANGUAGE_STORE, next); // read by the API and speech helpers
-    stopSpeaking();
     setLang(next);
     refresh(); // server text (WhatsApp links) depends on the language
   }
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
-
-  const [notice, setNotice] = useState<Notice>();
-  useEffect(() => onNotice(setNotice), []);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(undefined), 4000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
 
   // Subscribed during render so the very first page requests are already covered.
   useState(() => onConnectionChange(setOnline));
@@ -61,15 +92,16 @@ export default function App() {
 
   return (
     <I18nContext.Provider value={{ lang, t }}>
-      <div className="min-h-screen pb-36 lg:pb-10 lg:pl-60">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-          <div className="mx-auto flex max-w-md items-center gap-2 px-3 py-2.5 md:max-w-3xl lg:max-w-[1400px] lg:px-8">
-            <button onClick={() => setTab("home")} aria-label={t.tabs.home} className="shrink-0 lg:hidden">
+    <RoleContext.Provider value={user?.role ?? "master"}>
+      <div className={`min-h-screen ${!user ? "pb-10 lg:pb-0" : tab === "home" ? "pb-44 lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-hidden lg:pb-0 lg:pl-60" : "pb-44 lg:pb-28 lg:pl-60"}`}>
+        <header className={`sticky top-0 z-20 border-b border-slate-200 bg-white/80 backdrop-blur-xl ${signedIn ? "" : "lg:absolute lg:right-0 lg:border-0 lg:bg-transparent lg:backdrop-blur-none"}`}>
+          <div className="mx-auto flex max-w-md items-center gap-2 px-3 py-2.5 md:max-w-3xl lg:max-w-[1800px] lg:px-8">
+            <button onClick={() => open("home")} aria-label={t.tabs.home} className="shrink-0 lg:hidden">
               <img src="/logo.svg" alt="" className="size-11 rounded-xl shadow-sm" />
             </button>
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${signedIn ? "" : "lg:sr-only"}`}>
               <h1 className="text-base font-extrabold leading-tight tracking-tight text-slate-900 md:text-xl">{APP_NAME}</h1>
-              <p className="text-[0.7rem] leading-tight text-slate-600">{t.tagline}</p>
+              <p className="hidden text-[0.7rem] leading-tight text-slate-600 sm:block">{t.tagline}</p>
             </div>
             <select
               value={lang}
@@ -83,20 +115,37 @@ export default function App() {
                 </option>
               ))}
             </select>
-            <button
+            <ThemeToggle className="hidden sm:flex" />
+            {user && <button
+              data-tab="notes"
+              onClick={() => open("notes")}
+              aria-label={t.notes.title}
+              aria-current={tab === "notes" ? "page" : undefined}
+              className={`relative flex size-11 shrink-0 items-center justify-center rounded-xl border ${tab === "notes" ? "border-brand bg-brand-soft text-brand-dark" : "border-slate-300 text-slate-700"}`}
+            >
+              <MessageSquareText className="size-5" />
+              {unread > 0 && <span data-testid="note-badge" className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-[0.65rem] font-bold leading-5 text-white">{unread}</span>}
+            </button>}
+            {user && <button
               data-tab="shabd"
-              onClick={() => setTab("shabd")}
+              onClick={() => open("shabd")}
               aria-label={t.settings}
               aria-current={tab === "shabd" ? "page" : undefined}
               className={`flex size-11 shrink-0 items-center justify-center rounded-xl border ${tab === "shabd" ? "border-brand bg-brand-soft text-brand-dark" : "border-slate-300 text-slate-700"}`}
             >
               <Settings className="size-5" />
-            </button>
+            </button>}
           </div>
         </header>
 
+        {user && geminiProblem && (
+          <div role="alert" data-testid="gemini-status" className="mx-auto mt-3 max-w-md rounded-2xl border-2 border-red-300 bg-red-50 p-3 font-semibold text-red-800 md:max-w-3xl lg:max-w-[1736px]">
+            {t.geminiProblem(geminiProblem)}
+          </div>
+        )}
+
         {!online && (
-          <div role="alert" className="mx-auto mt-3 max-w-md rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-red-800 md:max-w-3xl lg:max-w-[1336px]">
+          <div role="alert" className="mx-auto mt-3 max-w-md rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-red-800 md:max-w-3xl lg:max-w-[1736px]">
             <p className="flex items-center gap-2 text-lg font-bold">
               <WifiOff /> {t.offlineTitle}
             </p>
@@ -109,54 +158,63 @@ export default function App() {
           </div>
         )}
 
-        <main className="mx-auto max-w-md px-4 py-4 md:max-w-3xl lg:max-w-[1400px] lg:px-8 lg:py-6">
-          {tab === "home" && <HomePage version={version} onOpen={setTab} />}
-          {tab === "bolo" && <VoicePage key={lang} version={version} onChanged={refresh} />}
-          {tab === "udhaar" && <UdhaarPage version={version} onChanged={refresh} />}
-          {tab === "stock" && <StockPage version={version} />}
-          {tab === "order" && <OrderPage version={version} onChanged={refresh} />}
-          {tab === "hisaab" && <HisaabPage version={version} />}
-          {tab === "shabd" && <WordsPage version={version} onChanged={refresh} />}
+        <main className={`mx-auto w-full max-w-md px-4 py-4 md:max-w-3xl lg:max-w-[1800px] lg:px-8 ${user && tab === "home" ? "lg:min-h-0 lg:flex-1 lg:py-4" : "lg:py-6"} ${signedIn ? "" : "lg:!max-w-none lg:!p-0"}`}>
+          {!signedIn && <AuthPage />}
+          {signedIn && !user && (me.error ? <ErrorNote message={me.error} /> : <Loading />)}
+          {user && (
+            <>
+              <VoicePage key={lang} version={version} onChanged={refresh} onOpen={open} talkRequest={talkRequest} visible={tab === "home"} onWake={() => setTab("home")} />
+              {tab !== "home" && (
+                <div key={tab} className="page">
+                  {tab === "dashboard" && !employee && <DashboardPage user={user} version={version} onOpen={open} onChanged={refresh} />}
+                  {tab === "udhaar" && <UdhaarPage version={version} onChanged={refresh} adding={intent === "add-customer"} />}
+                  {tab === "stock" && <StockPage key={intent ?? ""} version={version} onChanged={refresh} open={intent === "add-product" || intent === "upload" ? intent : undefined} onVoice={() => open("bolo", "talk")} />}
+                  {tab === "order" && <OrderPage version={version} onChanged={refresh} />}
+                  {tab === "hisaab" && <HisaabPage version={version} />}
+                  {tab === "notes" && <NotesPage version={version} onChanged={refresh} onVoice={() => open("bolo", "talk")} />}
+                  {tab === "shabd" && <WordsPage user={user} version={version} onChanged={refresh} />}
+                </div>
+              )}
+            </>
+          )}
         </main>
 
-        {tab !== "home" && tab !== "shabd" && <UpiSimulator onChanged={refresh} />}
+        {user && !employee && tab !== "home" && tab !== "dashboard" && tab !== "shabd" && tab !== "stock" && tab !== "order" && <UpiSimulator onChanged={refresh} />}
 
-        {notice && (
-          <div
-            data-testid="voice-notice"
-            aria-live="polite"
-            className="pointer-events-none fixed inset-x-3 bottom-36 z-30 mx-auto lg:left-60 max-w-md rounded-xl bg-slate-900 p-3 text-center text-sm font-semibold text-white shadow-lg"
-          >
-            {t.voice.noTamilVoice}
-          </div>
-        )}
-
-        {/* One menu: a bottom bar on phones, a sidebar on wide screens. */}
-        <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-60 lg:border-t-0 lg:bg-slate-900">
+        {user && (
+        /* One menu: a bottom bar on phones, a sidebar on wide screens. */
+        <nav className="menu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-60 lg:border-t-0 lg:border-r lg:bg-white">
           <div className="hidden items-center gap-3 px-5 py-6 lg:flex">
             <img src="/logo.svg" alt="" className="size-12 rounded-xl" />
-            <p className="text-lg font-extrabold leading-tight text-white">{APP_NAME}</p>
+            <p className="text-lg font-extrabold leading-tight text-[#fff]">{APP_NAME}</p>
           </div>
-          <div className="mx-auto grid max-w-md grid-cols-6 md:max-w-3xl lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3">
-            {TABS.map(({ id, icon: Icon }) => (
+          <div className={`mx-auto grid max-w-md ${employee ? "grid-cols-3" : "grid-cols-6"} md:max-w-3xl lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3`}>
+            {tabs.map(({ id, icon: Icon }) => (
               <button
                 key={id}
                 data-tab={id}
-                onClick={() => setTab(id)}
+                onClick={() => open(id)}
                 aria-current={tab === id ? "page" : undefined}
-                className={`flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden text-[0.65rem] font-semibold lg:min-h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-3 lg:text-base ${
-                  tab === id ? "text-brand-dark lg:bg-brand lg:text-white" : "text-slate-600 lg:text-slate-300 lg:hover:bg-white/10"
+                className={`relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden text-[0.65rem] font-semibold lg:min-h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-3 lg:text-base ${
+                  tab === id ? "text-brand-dark lg:bg-brand lg:text-white" : "text-slate-600 lg:text-slate-600 lg:hover:bg-slate-100"
                 }`}
               >
                 <span className={`flex h-7 w-11 items-center justify-center rounded-full lg:h-6 lg:w-6 lg:bg-transparent ${tab === id ? "bg-brand-soft" : ""}`}>
                   <Icon className="size-5" />
                 </span>
                 {t.tabs[id]}
+                {id === "stock" && running > 0 && (
+                  <span data-testid="stock-badge" aria-label={t.dash.running} className="absolute right-1 top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[0.65rem] font-bold leading-5 text-white lg:static lg:ml-auto lg:text-xs">
+                    {running}
+                  </span>
+                )}
               </button>
             ))}
           </div>
         </nav>
+        )}
       </div>
+    </RoleContext.Provider>
     </I18nContext.Provider>
   );
 }

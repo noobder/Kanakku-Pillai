@@ -12,6 +12,7 @@ PROTECTED = {
     "customers": None,
     "transactions": None,
     "sales": None,
+    "activity": None,
     "orders": "status",  # an order can be marked Delivered; its contents cannot change
 }
 MESSAGE = "Stored records cannot be changed or deleted"
@@ -23,7 +24,11 @@ def _statements() -> dict[str, str]:
         columns = ""
         if editable == "status":
             columns = " OF id, distributor_id, lines, created_at"
-        triggers[f"keep_{table}_update"] = f"BEFORE UPDATE{columns} ON {table}"
+        if table == "customers":  # one exception: a missing mobile number may be filled in, once
+            columns, condition = "", " WHEN NOT (OLD.phone = '' AND NEW.name = OLD.name AND NEW.id = OLD.id)"
+        else:
+            condition = ""
+        triggers[f"keep_{table}_update"] = f"BEFORE UPDATE{columns} ON {table}{condition}"
         triggers[f"keep_{table}_delete"] = f"BEFORE DELETE ON {table}"
     return triggers
 
@@ -31,6 +36,7 @@ def _statements() -> dict[str, str]:
 def protect(engine: Engine) -> None:
     with engine.begin() as connection:
         for name, when in _statements().items():
+            connection.execute(text(f"DROP TRIGGER IF EXISTS {name}"))  # a newer rule replaces an older one
             connection.execute(text(
                 f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN SELECT RAISE(ABORT, '{MESSAGE}'); END"))
 

@@ -16,18 +16,19 @@ vi.mock("./api", () => ({
 }));
 
 const intent = (over: Partial<Intent>): Intent => ({
-  type: "unknown", customer: null, item: null, qty: null, unit: null, amount: null, items: [],
+  type: "unknown", customer: null, item: null, qty: null, unit: null, amount: null, price: null, items: [],
   confidence: 1, parser: "rules", llm_error: null, reply: null, customer_id: null, item_id: null, ...over,
 });
 
 const maggi: Item = {
   id: 1, name: "Maggi", qty: 96, unit: "packet", price: 14, avg_daily_sales: 15, case_size: 48,
-  distributor_id: 1, days_left: 6.4, low_stock: false, suggested_qty: 0,
+  distributor_id: 1, days_left: 6.4, low_stock: false, suggested_qty: 0, aliases: [], distributor_name: "", reorder_level: 0, per_day: 1, rate_from: "typed", sold_30: 0, runs_out_on: null,
 };
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.items).mockResolvedValue([maggi]);
+  vi.mocked(api.customers).mockResolvedValue([{ id: 1, name: "Ramesh Kumar", phone: "919876500001", balance: 1250 }]);
   vi.mocked(api.distributors).mockResolvedValue([{ id: 1, name: "Agarwal Traders", phone: "91", items: [] }]);
 });
 
@@ -81,6 +82,22 @@ describe("planFor", () => {
     expect(sale.kind === "answer" && sale.text).toContain("is sold in packet");
     const order = await planFor(intent({ type: "place_order", items: [{ item: "Maggi", item_id: 1, qty: 2, unit: "kg" }] }), en);
     expect(order.kind).toBe("answer");
+  });
+
+  it("asks which one when two people share a name, and saves nothing", async () => {
+    vi.mocked(api.customers).mockResolvedValue([
+      { id: 1, name: "Akash", phone: "919876501111", balance: 10 },
+      { id: 2, name: "Akash", phone: "919876502222", balance: 0 },
+    ]);
+    const plan = await planFor(intent({ type: "add_credit", customer: "Akash", amount: 50, candidates: [1, 2] }), en);
+    expect(plan.kind === "answer" && plan.choices?.map((c) => c.intent.customer_id)).toEqual([1, 2]);
+    expect(plan.kind === "answer" && plan.speech).toContain("2222");
+  });
+
+  it("goods on credit lower the stock and ask a new customer's number", async () => {
+    const plan = await planFor(intent({ type: "add_credit", customer: "Meena", item: "Maggi", item_id: 1, qty: 2, unit: "packet" }), en);
+    expect(plan.kind === "confirm" && plan.needPhone).toBe(true);
+    expect(plan.kind === "confirm" && plan.text).toContain("Give 2 packet Maggi to Meena on credit for ₹28?");
   });
 
   it("returns unknown for unknown", async () => {

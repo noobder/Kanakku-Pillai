@@ -19,3 +19,5 @@ video/
 .env.*
 !.env.example
 *.log
+test-results-auth.json
+backups/

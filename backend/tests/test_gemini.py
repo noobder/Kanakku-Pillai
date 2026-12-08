@@ -195,3 +195,22 @@ def test_a_failed_answer_falls_back_cleanly(client, gemini):
     gemini(respond)
     body = parse(client, "who owes me the most?")
     assert (body["parser"], body["llm_error"], body["reply"]) == ("rules", "quota", None)
+
+
+@pytest.mark.parametrize("busy,models", [
+    (1, ["gemini-3.5-flash-lite"] * 2),
+    (2, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]),
+])
+def test_a_busy_google_is_retried_then_the_backup_model(client, gemini, monkeypatch, busy, models):
+    monkeypatch.setattr(gemini_parser, "RETRY_PAUSE", 0)
+    replies = [httpx.Response(503, json={"error": {"code": "service_unavailable"}})] * busy + [answer()]
+    seen = gemini(lambda _: replies.pop(0))
+    body = parse(client)
+    assert (body["parser"], body["llm_error"]) == ("llm", None)
+    assert [json.loads(r.content)["model"] for r in seen] == models
+
+
+def test_a_wrong_key_is_not_retried(client, gemini):
+    seen = gemini(lambda _: httpx.Response(401, json={"error": {"code": "authentication"}}))
+    parse(client)
+    assert len(seen) == 1

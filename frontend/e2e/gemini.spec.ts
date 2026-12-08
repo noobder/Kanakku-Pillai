@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import AxeBuilder from "@axe-core/playwright";
 
 // The Gemini key box and what the page sends. /gemini/check and /parse are faked: no key, no cost.
@@ -19,16 +19,19 @@ async function open(page: Page) {
     window.speechSynthesis.speak = (u) => void setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 10);
   });
   await page.goto("/");
-  await page.locator('button[data-tab="bolo"]').click();
   await expect(page.getByText("Recent entries")).toBeVisible();
 }
 
+const go = (page: Page, tab: "home" | "shabd") => page.locator(`button[data-tab="${tab}"]`).click();
+
 async function say(page: Page, text: string) {
+  await go(page, "home");
   await page.getByLabel("Type a command").fill(text);
   await page.getByLabel("Send").click();
 }
 
 async function saveKey(page: Page, key: string) {
+  await go(page, "shabd");
   await page.getByTestId("gemini").getByRole("button").first().click();
   await page.getByLabel("Paste your Gemini API key").fill(key);
   await page.getByRole("button", { name: "Test and save" }).click();
@@ -46,15 +49,16 @@ test("a working key is saved, sent with commands, and can be removed", async ({ 
   await expect(page.getByText("Gemini understanding is on")).toBeVisible();
 
   await page.reload();
-  await page.locator('button[data-tab="bolo"]').click();
+  await go(page, "shabd");
   await expect(page.getByText("Gemini understanding is on")).toBeVisible();
   await say(page, "Ramesh took some things, put it on his tab, two hundred");
   await expect(page.getByText("Add ₹200 credit to Ramesh Kumar's account?")).toBeVisible();
   await expect(page.getByText("AI (Gemini)")).toBeVisible();
   expect(sent.at(-1)).toBe(KEY);
 
+  await go(page, "shabd");
   await page.getByTestId("gemini").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await say(page, "x");
   await expect.poll(() => sent.length).toBe(2);
   expect(sent.at(-1)).toBeUndefined();
@@ -79,7 +83,8 @@ for (const lang of ["en", "hi", "ta"]) {
   test(`${lang}: the open key box fits a small phone and is accessible`, async ({ page }) => {
     await open(page);
     await page.setViewportSize({ width: 320, height: 640 });
-    await page.getByRole("combobox").selectOption(lang);
+    await page.getByRole("banner").getByRole("combobox").selectOption(lang);
+    await go(page, "shabd");
     await page.getByTestId("gemini").getByRole("button").first().click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     const { violations } = await new AxeBuilder({ page }).include('[data-testid="gemini"]').analyze();
@@ -117,6 +122,8 @@ test("a spoken new customer is saved only after confirming", async ({ page }) =>
   await say(page, "add new customer Meena Kumari");
   await expect(page.getByText("Add Meena Kumari as a new customer?", { exact: false })).toBeVisible();
   expect(await count()).toBe(8);
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await page.getByLabel("Mobile number (needed)").fill("9876543210");
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText("Meena Kumari was added.")).toBeVisible();
   expect(await count()).toBe(9);

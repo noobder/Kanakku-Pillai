@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session, delete, select
 
-from .models import Customer, Distributor, Item, Order, Sale, ShopWord, Transaction
+from .models import Customer, Distributor, Item, Note, ChatMessage, Order, Purchase, Sale, ShopWord, Transaction
 
 DISTRIBUTORS = [
     ("Agarwal Traders", "919999900001"),
@@ -118,7 +118,7 @@ def seed_if_empty(session: Session) -> None:
 
 
 def reset_data(session: Session) -> None:
-    for model in (ShopWord, Order, Sale, Transaction, Item, Customer, Distributor):
+    for model in (ChatMessage, Note, Purchase, ShopWord, Order, Sale, Transaction, Item, Customer, Distributor):
         session.exec(delete(model))
     session.commit()
     seed_data(session)

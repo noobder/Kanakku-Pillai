@@ -1,19 +1,15 @@
-import { Volume2 } from "lucide-react";
-import { useEffect } from "react";
 import SalesChart from "../components/SalesChart";
 import { Card, ErrorNote, Loading, SectionTitle } from "../components/ui";
 import { api } from "../lib/api";
-import { summarySpeech } from "../lib/commands";
-import { dayLabel, inr } from "../lib/format";
+import { dateLabel, dayLabel, inr, num } from "../lib/format";
 import { languageInfo, useI18n } from "../lib/i18n";
-import { speak, stopSpeaking } from "../lib/voice";
 import { useData } from "../lib/useData";
 
 export default function HisaabPage({ version }: { version: number }) {
   const { lang, t } = useI18n();
   const today = useData(api.today, [version]);
   const week = useData(api.week, [version]);
-  useEffect(() => stopSpeaking, []);
+  const items = useData(api.items, [version]);
 
   const s = today.data;
   if (!s) return today.error ? <ErrorNote message={today.error} /> : <Loading />;
@@ -22,13 +18,6 @@ export default function HisaabPage({ version }: { version: number }) {
     <div className="lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-6">
       <div>
       <ErrorNote message={today.error ?? week.error} />
-      <button
-        onClick={() => void speak(summarySpeech(s, t), lang)}
-        className="flex min-h-16 w-full items-center justify-center gap-3 rounded-2xl bg-brand-dark text-xl font-bold text-white active:opacity-90"
-      >
-        <Volume2 className="size-7" /> {t.listen}
-      </button>
-
       <SectionTitle>{t.accountsToday}</SectionTitle>
       <Card>
         <p className="text-slate-600">{t.totalSales}</p>
@@ -88,6 +77,36 @@ export default function HisaabPage({ version }: { version: number }) {
           </details>
         </>
       )}
+      </div>
+
+      <div className="mt-6 lg:col-span-2">
+        <SectionTitle>{t.past.forecast}</SectionTitle>
+        <Card>
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t.past.forecast}>
+            <table className="w-full text-right text-sm" data-testid="forecast">
+              <thead className="text-slate-600">
+                <tr>
+                  <th className="py-1 text-left">{t.past.product}</th>
+                  <th className="px-2">{t.past.left}</th>
+                  <th className="px-2">{t.past.sold}</th>
+                  <th className="px-2">{t.past.perDay}</th>
+                  <th className="px-2">{t.past.out}</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {[...(items.data ?? [])].sort((a, b) => (a.days_left ?? Infinity) - (b.days_left ?? Infinity)).map((item) => (
+                  <tr key={item.id} className="border-t border-slate-100">
+                    <td className="py-1.5 text-left font-semibold">{item.name}</td>
+                    <td className="px-2">{num(item.qty)} {t.units[item.unit] ?? item.unit}</td>
+                    <td className="px-2">{num(item.sold_30)}</td>
+                    <td className="px-2">{num(item.per_day)}{item.rate_from === "typed" && <span className="block text-xs text-slate-600">{t.past.guess}</span>}</td>
+                    <td className={`px-2 font-bold ${item.low_stock ? "text-red-700" : ""}`}>{item.runs_out_on ? dateLabel(item.runs_out_on, languageInfo(lang).locale) : t.past.noSales}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       </div>
     </div>
   );

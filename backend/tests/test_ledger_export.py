@@ -34,12 +34,13 @@ def test_there_is_no_way_to_edit_or_delete_through_the_api(client):
     schema = client.get("/openapi.json").json()["paths"]
     changing = {(path, method) for path, methods in schema.items() for method in methods
                 if method in {"put", "patch", "delete"}}
-    assert changing == {("/orders/{order_id}", "patch"), ("/shop-words/{word_id}", "delete")}
+    assert changing == {("/orders/{order_id}", "patch"), ("/shop-words/{word_id}", "delete"), ("/items/{item_id}", "patch"),
+                        ("/suppliers/{supplier_id}", "patch"), ("/purchases/{purchase_id}", "patch")}
 
 
 def test_reset_is_off_unless_enabled(client, monkeypatch):
     monkeypatch.setenv("ALLOW_DEMO_RESET", "0")
-    client.post("/transactions", json={"customer_name": "Keep Me", "type": "udhaar", "amount": 5})
+    client.post("/transactions", json={"customer_name": "Keep Me", "customer_phone": "9000000012", "type": "udhaar", "amount": 5})
     assert client.post("/reset").status_code == 403
     assert client.get("/health").json()["reset_allowed"] is False
     assert any(c["name"] == "Keep Me" for c in client.get("/customers").json())
@@ -93,7 +94,7 @@ def test_export_headings_follow_the_language(client):
 
 def test_a_name_cannot_become_an_excel_formula(client):
     name = '=HYPERLINK("http://evil.example","click")'
-    client.post("/transactions", json={"customer_name": name, "type": "udhaar", "amount": 5})
+    client.post("/transactions", json={"customer_name": name, "customer_phone": "9000000013", "type": "udhaar", "amount": 5})
     sheet = book(client.get("/export/customers.xlsx"))["Customers"]
     cell = next(c for c in sheet["A"] if c.value == name)
     assert cell.data_type == "s"

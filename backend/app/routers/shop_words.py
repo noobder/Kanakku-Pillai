@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from ..auth import record
+from ..auth import admin_user
 from ..db import get_session
 from ..i18n import get_lang, tr
 from ..models import Customer, Item, ShopWord
@@ -31,7 +33,7 @@ def list_words(session: Session = Depends(get_session)):
     return [word_out(session, w) for w in session.exec(select(ShopWord).order_by(ShopWord.id)).all()]
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(admin_user)])
 def add_word(body: ShopWordIn, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
     key = normalize(body.word)
     if not key:
@@ -49,12 +51,13 @@ def add_word(body: ShopWordIn, session: Session = Depends(get_session), lang: st
             session.delete(existing)
     word = ShopWord(word=body.word.strip(), target_type=body.target_type, target_id=body.target_id)
     session.add(word)
+    record(session, "shop_word", word=word.word)
     session.commit()
     session.refresh(word)
     return word_out(session, word)
 
 
-@router.delete("/{word_id}", status_code=204)
+@router.delete("/{word_id}", status_code=204, dependencies=[Depends(admin_user)])
 def delete_word(word_id: int, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
     word = session.get(ShopWord, word_id)
     if not word:

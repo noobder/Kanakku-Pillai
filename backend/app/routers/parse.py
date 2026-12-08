@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from ..auth import current_user
 from ..db import get_session
-from ..models import Customer, Item, ShopWord
+from ..models import Customer, Item, ShopWord, User
 from ..parser import parse_command
 from ..parser.gemini_parser import GeminiError, GeminiParser
 from ..parser.base import CustomerRef, Intent, ItemRef, ShopContext, WordRef
@@ -25,9 +26,9 @@ class ParseRequest(BaseModel):
 
 
 def load_context(session: Session) -> ShopContext:
-    customers = [CustomerRef(c.id, c.name) for c in session.exec(select(Customer)).all()]
+    customers = [CustomerRef(c.id, c.name, c.phone) for c in session.exec(select(Customer)).all()]
     items = [ItemRef(i.id, i.name, i.unit, [a for a in i.aliases.split(",") if a])
-             for i in session.exec(select(Item)).all()]
+             for i in session.exec(select(Item).where(Item.active)).all()]
     names = {"customer": {c.id: c.name for c in customers}, "item": {i.id: i.name for i in items}}
     words = [WordRef(w.word, w.target_type, names[w.target_type][w.target_id])
              for w in session.exec(select(ShopWord)).all()
@@ -37,14 +38,14 @@ def load_context(session: Session) -> ShopContext:
 
 @router.post("/parse", response_model=Intent)
 def parse(request: ParseRequest, session: Session = Depends(get_session),
-          x_gemini_key: Optional[str] = Header(default=None)):
+          x_gemini_key: Optional[str] = Header(default=None), user: User = Depends(current_user)):
     # The key comes from the page with each request; it is never stored or logged.
     # imported here: the snapshot uses other routers, which import this one
     from ..snapshot import shop_snapshot
 
     return parse_command(request.text, load_context(session), api_key=x_gemini_key, language=request.language,
                          history=[turn.model_dump() for turn in request.history],
-                         snapshot=lambda: shop_snapshot(session))
+                         snapshot=lambda: shop_snapshot(session, full=user.role != "employee"))
 
 
 @router.post("/gemini/check")

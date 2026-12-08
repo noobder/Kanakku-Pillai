@@ -1,0 +1,39 @@
+# Architecture
+
+![System architecture](architecture.png)
+
+## One voice entry, start to finish
+
+![Workflow](workflow.png)
+
+## Parts
+
+| Part | Files | Job |
+|---|---|---|
+| Speech-to-speech relay | `backend/app/live.py`, `routers/live.py` | Connects the browser to Gemini Live and enforces the safety rules |
+| Browser audio | `frontend/src/lib/live.ts`, `public/pcm-worklet.js` | Mic to 16 kHz PCM, plays Gemini's 24 kHz voice |
+| Text understanding | `backend/app/parser/` | Gemini for meaning; rule parser without a key; name and unit matching |
+| Commands to actions | `frontend/src/lib/commands.ts` | Builds the confirm card and runs the save. Used by voice and text alike |
+| REST API | `backend/app/routers/` | The only way anything is written |
+| Ledger | `backend/app/models.py`, `ledger.py` | SQLite; triggers stop edits and deletes |
+| Export | `backend/app/routers/export.py` | Excel files |
+
+## Safety rules
+
+| Risk | What stops it |
+|---|---|
+| Gemini saves something by itself | It has no save function. It can only propose; `confirm_action` is refused unless the owner's transcribed words contain a yes and no "no" or "wait" |
+| Gemini hears its own voice and "says yes" | The browser sends no microphone audio while Gemini is speaking |
+| An old "yes" confirms a new card | Words heard before the card appeared do not count; one yes saves once |
+| Money goes to the wrong person | Names are matched by strict rules, not by the model ("Rakesh" is not "Ramesh") |
+| Impossible entries | Amount limits, unit checks, stock cannot go below zero |
+| History is rewritten | Database triggers refuse updates and deletes |
+| Another website uses the app or your key | Origin checks on the REST API and the WebSocket; ports bound to this computer |
+| The key leaks | Sent in a header or the first WebSocket message, never in an address; not logged or stored on the server |
+
+## Limits
+
+- No login: anyone at this computer can add entries and download data.
+- Gemini can mishear. The confirm card is the owner's check; read it before saying yes.
+- Because the mic is ignored while Gemini talks, you cannot interrupt it mid-sentence.
+- Live conversation and the simple mic need internet. Typed commands with the offline rules do not.

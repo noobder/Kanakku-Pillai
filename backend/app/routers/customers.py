@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session, select
 
+from ..auth import record
 from ..db import get_session
 from ..i18n import get_lang, tr
 from ..models import Customer, Sale, Transaction
@@ -18,6 +19,7 @@ router = APIRouter(tags=["customers"])
 class TransactionIn(BaseModel):
     customer_id: Optional[int] = None
     customer_name: Optional[str] = Field(default=None, max_length=60)  # opens a new khata for udhaar
+    customer_phone: str = Field(default="", max_length=25)
     type: Literal["udhaar", "payment"]
     amount: float = Field(ge=1, le=1_000_000, allow_inf_nan=False)
     mode: Literal["cash", "upi"] = "cash"
@@ -66,6 +68,26 @@ def clean_phone(raw: str) -> Optional[str]:
     return digits if 11 <= len(digits) <= 15 else None
 
 
+def check_phone_free(session: Session, phone: str, lang: str, own: Optional[int] = None) -> None:
+    other = session.exec(select(Customer).where(Customer.phone == phone)).first()
+    if other and other.id != own:
+        raise HTTPException(409, tr(lang, "phone_taken", name=other.name))
+
+
+def khata_phone(session: Session, customer: Customer, raw: str, lang: str) -> None:
+    """Credit is only given to someone with a mobile number; save it if this is the first time."""
+    if customer.phone:
+        return
+    phone = clean_phone(raw)
+    if phone is None:
+        raise HTTPException(400, tr(lang, "bad_phone"))
+    if not phone:
+        raise HTTPException(400, tr(lang, "phone_needed"))
+    check_phone_free(session, phone, lang, customer.id)
+    customer.phone = phone
+    session.add(customer)
+
+
 @router.post("/customers", status_code=201)
 def create_customer(body: CustomerIn, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
     name = " ".join(body.name.split())
@@ -77,10 +99,12 @@ def create_customer(body: CustomerIn, session: Session = Depends(get_session), l
     phone = clean_phone(body.phone)
     if phone is None:
         raise HTTPException(400, tr(lang, "bad_phone"))
-    if any(normalize(c.name) == key for c in session.exec(select(Customer)).all()):
-        raise HTTPException(409, tr(lang, "name_taken"))
+    if not phone:
+        raise HTTPException(400, tr(lang, "phone_needed"))
+    check_phone_free(session, phone, lang)  # two people may share a name, never a number
     customer = Customer(name=name, phone=phone)
     session.add(customer)
+    record(session, "customer_added", customer=name)
     session.commit()
     return customer_out(session, customer)
 
@@ -99,6 +123,7 @@ def add_transaction(session: Session, customer: Customer, kind: str, amount: flo
     txn = Transaction(customer_id=customer.id, type=kind, amount=amount, note=note,
                       mode=mode if kind == "payment" else None)
     session.add(txn)
+    record(session, "credit" if kind == "udhaar" else "payment", customer=customer.name, amount=amount)
     if kind == "udhaar":
         # Goods given on credit count as a sale in the daily cash/UPI/credit split.
         session.add(Sale(amount=amount, mode="credit", note=f"Udhaar: {customer.name}"))
@@ -115,12 +140,17 @@ def create_transaction(body: TransactionIn, session: Session = Depends(get_sessi
             raise HTTPException(404, tr(lang, "customer_not_found"))
     else:
         name = " ".join(body.customer_name.split())
-        customer = next((c for c in session.exec(select(Customer)).all() if normalize(c.name) == normalize(name)), None)
+        same = [c for c in session.exec(select(Customer)).all() if normalize(c.name) == normalize(name)]
+        if len(same) > 1:
+            raise HTTPException(409, tr(lang, "which_one", name=name))
+        customer = same[0] if same else None
         if not customer:
             if body.type == "payment":
                 raise HTTPException(404, tr(lang, "no_khata"))
             customer = Customer(name=name)
             session.add(customer)
             session.flush()
+    if body.type == "udhaar":
+        khata_phone(session, customer, body.customer_phone, lang)
     txn = add_transaction(session, customer, body.type, body.amount, body.mode, body.note)
     return {"transaction": txn.model_dump(mode="json"), "customer": customer_out(session, customer)}

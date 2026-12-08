@@ -19,7 +19,7 @@ def test_new_customer_is_listed_and_can_be_spoken_about(client):
 
 
 @pytest.mark.parametrize("phone,stored", [
-    ("", ""), ("9876543210", "919876543210"), ("+91 98765-43210", "919876543210"),
+    ("9876543210", "919876543210"), ("+91 98765-43210", "919876543210"),
     ("09876543210", "919876543210"), ("+971 50 123 4567", "971501234567"),
 ])
 def test_phone_numbers_are_ready_for_whatsapp(client, phone, stored):
@@ -29,7 +29,7 @@ def test_phone_numbers_are_ready_for_whatsapp(client, phone, stored):
 @pytest.mark.parametrize("name,phone,status", [
     ("", "", 400), ("   ", "", 400), ("500", "", 400), ("do udhaar", "", 400), ("x" * 61, "", 422),
     ("Valid Name", "12345", 400), ("Valid Name", "call me", 400),
-    ("ramesh KUMAR", "", 409), ("Sharma ji", "", 409),
+    ("ramesh KUMAR", "", 400), ("Valid Name", "", 400),
 ])
 def test_refused(client, name, phone, status):
     response = add(client, name, phone)
@@ -39,4 +39,4 @@ def test_refused(client, name, phone, status):
 
 def test_error_in_the_chosen_language(client):
     response = client.post("/customers", json={"name": "Gupta ji"}, headers={"Accept-Language": "ta"})
-    assert "ஏற்கனவே" in response.json()["detail"]
+    assert "மொபைல்" in response.json()["detail"]

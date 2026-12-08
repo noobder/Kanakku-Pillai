@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 IntentType = Literal[
+    "bill",
     "add_credit",
     "record_payment",
     "check_balance",
@@ -15,11 +16,23 @@ IntentType = Literal[
     "place_order",
     "daily_summary",
     "add_customer",
+    "leave_note",
+    "open_page",
+    "add_product",
+    "add_stock",
+    "set_stock",
+    "set_price",
     "question",
     "confirm",
     "cancel",
     "unknown",
 ]
+
+
+PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd"]
+
+
+BILL_OPS = ["add", "remove", "set", "read", "done", "pay", "account", "clear"]
 
 
 class OrderLine(BaseModel):
@@ -36,6 +49,13 @@ class Intent(BaseModel):
     qty: Optional[float] = None
     unit: Optional[str] = None
     amount: Optional[float] = None
+    price: Optional[float] = None  # selling price, for product changes
+    note: Optional[str] = None  # the message for the owner
+    page: Optional[str] = None  # which screen to open
+    phone: Optional[str] = None  # mobile number, or its last digits, as spoken
+    bill_op: Optional[str] = None  # add, remove, set, read, done, pay, account, clear
+    mode: Optional[str] = None  # cash or upi, for a bill being paid
+    candidates: list[int] = Field(default_factory=list)  # several customers fit the name
     items: list[OrderLine] = Field(default_factory=list)
     confidence: float = 0.0
     reply: Optional[str] = None  # written by the AI: an answer, or what it still needs to know
@@ -50,6 +70,7 @@ class Intent(BaseModel):
 class CustomerRef:
     id: int
     name: str
+    phone: str = ""
 
 
 @dataclass

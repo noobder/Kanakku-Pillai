@@ -52,6 +52,8 @@ WORDS = _table({
     "nahi": "இல்லை இல்ல வேண்டாம் வேணாம் கேன்சல்",
     # common names whose Tamil spelling differs too much to match by sound
     "lakshmi": "லட்சுமி லக்ஷ்மி",
+    "price": "விலை ரேட்",
+    "naya": "புதிய", "product": "பொருள்", "aaya": "வந்திருக்கு வரவு",
     # goods
     "maggi": "மேகி மாகி", "parle": "பார்லே பார்லி", "cheeni": "சர்க்கரை சீனி சக்கரை",
     "chawal": "அரிசி", "doodh": "பால்", "namak": "உப்பு", "atta": "ஆட்டா கோதுமைமாவு மாவு", "pyaaz": "வெங்காயம்",

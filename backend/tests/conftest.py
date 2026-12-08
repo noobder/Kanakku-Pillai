@@ -8,7 +8,11 @@ from pathlib import Path
 _db = Path(tempfile.mkdtemp()) / "test.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_db.as_posix()}"
 os.environ["GEMINI_API_KEY"] = ""
+# empty, so a developer's backend/.env cannot change what the tests expect
+os.environ["GEMINI_LIVE_MODEL"] = os.environ["GEMINI_VOICE"] = os.environ["GEMINI_MODEL"] = ""
+os.environ.pop("GEMINI_LIVE_URL", None)
 os.environ["ALLOW_DEMO_RESET"] = "1"
+os.environ["SEED_DEMO"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
@@ -20,6 +24,10 @@ from app.ledger import protect, unprotect  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers.parse import load_context  # noqa: E402
 from app.seed import reset_data  # noqa: E402
+from app.auth import hash_password, new_token  # noqa: E402
+from app.models import Activity, AuthSession, ChatMessage, Note, User  # noqa: E402
+from app.routers.auth import _failures  # noqa: E402
+from sqlmodel import delete  # noqa: E402
 
 
 @pytest.fixture()
@@ -27,8 +35,11 @@ def session():
     create_tables()
     with Session(engine) as s:
         unprotect(engine)
+        for table in (ChatMessage, Note, AuthSession, User, Activity):
+            s.exec(delete(table))
         reset_data(s)
         protect(engine)
+        _failures.clear()
         yield s
 
 
@@ -39,5 +50,14 @@ def context(session):
 
 @pytest.fixture()
 def client(session):
+    """A signed-in master admin."""
+    master = User(name="Master", username="master", password_hash=hash_password("secret123"),
+                  role="master", status="active")
+    session.add(master)
+    session.flush()
+    token = new_token(session, master)
+    session.commit()
     with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {token}"
+        c.token = token
         yield c

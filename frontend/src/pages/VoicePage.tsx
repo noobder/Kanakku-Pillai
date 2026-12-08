@@ -1,27 +1,65 @@
-import { Check, Mic, SendHorizontal, Square, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import GeminiKey from "../components/GeminiKey";
+import { Check, CircleCheck, History, LoaderCircle, SendHorizontal, X } from "lucide-react";
+import { useDrag } from "../lib/drag";
+import BillCard from "../components/BillCard";
+import { aboutBill, billText, planBill, type BillLine } from "../lib/bill";
+import DataScreen, { mentioned } from "../components/DataScreen";
+import Bot from "../components/Bot";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Card, ErrorNote, Loading, ParserBadge, SectionTitle, WhatsAppLink } from "../components/ui";
-import { api, type Activity, type ParserName, type Turn } from "../lib/api";
+import { api, downloadFile, type Activity, type ChatLine, type ParserName, type Turn } from "../lib/api";
 import { planFor, yesNo, type Outcome, type Plan } from "../lib/commands";
 import { inr, num, when } from "../lib/format";
+import { geminiKey, onGeminiKeyChange } from "../lib/gemini";
 import { languageInfo, useI18n } from "../lib/i18n";
-import { listen, listeningSupported, speak, stopSpeaking, type Listening } from "../lib/voice";
+import { liveSupported, startConversation, type Conversation, type LiveState, type ToolResult } from "../lib/live";
+import { setGeminiProblem } from "../lib/geminiStatus";
 import { useData } from "../lib/useData";
+import { EMPLOYEE_PAGES, useIsAdmin } from "../lib/role";
+import type { Intent } from "../lib/api";
+import type { TabId } from "../App";
+import { beep, isStopWord, listenForWake, wakeSupported } from "../lib/wake";
 
-type Pending = Extract<Plan, { kind: "confirm" }> & { parser: ParserName };
-type Reply = Outcome & { parser?: ParserName };
+type Pending = Extract<Plan, { kind: "confirm" }> & { parser: ParserName; liveId?: string };
+
+const HANDS_FREE_IDLE_MS = 20_000;
+type Reply = Outcome & { parser?: ParserName; choices?: { label: string; intent: Intent }[] };
 
 interface Props {
   version: number;
   onChanged: () => void;
+  onOpen: (page: TabId) => void;
+  talkRequest: number; // goes up when a microphone button elsewhere is pressed
+  visible: boolean; // this screen is the one being shown
+  onWake: () => void;
 }
 
-export default function VoicePage({ version, onChanged }: Props) {
+const validPhone = (value: string) => value.replace(/\D/g, "").length >= 10;
+
+export default function VoicePage({ version, onChanged, onOpen, talkRequest, visible, onWake }: Props) {
+  const [phone, setPhone] = useState("");
+  // What is on the screen: the steps taken for the latest request, and whose records it concerns.
+  const [trail, setTrail] = useState<string[]>([]);
+  const [focus, setFocus] = useState<{ customer?: number; items: number[] }>({ items: [] });
+  const [showLog, setShowLog] = useState(false);
+  const [closing, setClosing] = useState(false); // the transcript is sliding away
+  function closeLog() {
+    setClosing(true);
+    window.setTimeout(() => {
+      setShowLog(false);
+      setClosing(false);
+    }, 230);
+  }
+  const note = (step: string) => setTrail((steps) => (steps.at(-1) === step ? steps : [...steps, step].slice(-5)));
+  function freshRequest() {
+    setTrail([]);
+    setFocus({ items: [] });
+  }
+  const phoneRef = useRef("");
+  phoneRef.current = phone;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const { lang, t } = useI18n();
-  const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [transcript, setTranscript] = useState("");
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState<Pending>();
   const [reply, setReply] = useState<Reply>();
@@ -29,33 +67,104 @@ export default function VoicePage({ version, onChanged }: Props) {
   const [llmError, setLlmError] = useState<string>();
   const [aiReply, setAiReply] = useState<string>();
   const history = useRef<Turn[]>([]);
+  const drag = useDrag();
+  const [bill, setBill] = useState<BillLine[]>([]);
+  const billRef = useRef<BillLine[]>([]);
+  const awaitingAccount = useRef(false);
+  function keepBill(next: BillLine[]) {
+    billRef.current = next;
+    setBill(next);
+  }
+  const isAdmin = useIsAdmin();
+
+  /** planFor, plus what this person is allowed to do, and moving to another screen. */
+  async function planned(heard: Intent): Promise<Plan> {
+    const intent = aboutBill(heard, billRef.current.length > 0, awaitingAccount.current);
+    const refused = !isAdmin && (intent.type === "set_price" || intent.type === "set_stock" || intent.type === "daily_summary" || intent.type === "place_order" || (intent.type === "open_page" && !EMPLOYEE_PAGES.includes(intent.page ?? "")));
+    if (refused) return { kind: "answer", text: t.notes.ownerOnly, speech: t.notes.ownerOnly };
+    const ids = [intent.item_id, ...(intent.items ?? []).map((line) => line.item_id)].filter((id): id is number => Boolean(id));
+    setFocus({ customer: intent.customer_id ?? undefined, items: ids });
+    if (intent.customer) note(`${t.stage.customerBook}: ${intent.customer}`);
+    if (ids.length) note(t.stage.productList);
+    let plan: Plan;
+    if (intent.type === "bill" && !intent.candidates?.length) {
+      const result = await planBill(intent, billRef.current, t);
+      keepBill(result.bill);
+      awaitingAccount.current = intent.bill_op === "account" || intent.bill_op === "done";
+      plan = result.plan;
+    } else plan = await planFor(intent, t);
+    if (plan.kind === "confirm") {
+      setPhone(plan.phone ?? "");
+      note(t.stage.waiting);
+      onWake(); // the card must be seen, whichever page is open
+    } else if (plan.kind === "answer") note(t.stage.answered);
+    // A moment to see and hear the reply before the screen changes.
+    if (plan.kind === "answer" && plan.page && plan.page !== "bolo") window.setTimeout(() => mounted.current && onOpen(plan.page as TabId), 900);
+    return plan;
+  }
+
+  // Speech-to-speech needs a Gemini key; without one, or if it fails, the browser mic is used.
+  const key = useSyncExternalStore(onGeminiKeyChange, geminiKey);
+  const { data: health } = useData(api.health, []);
+  const canTalkLive = liveSupported() && Boolean(key || health?.gemini_server_key);
+  const [liveState, setLiveState] = useState<LiveState>("ended");
+  const newTurn = useRef(true);
+  const conversation = useRef<Conversation | null>(null);
+
+  // The transcript: saved on this computer, line by line.
+  const [log, setLog] = useState<ChatLine[]>([]);
+  const [partial, setPartial] = useState({ you: "", ai: "" }); // the turn still being spoken
+  const partialRef = useRef(partial);
+  const [past, setPast] = useState(""); // "day|user" of an earlier conversation being read
+  const days = useData(api.chatDays, [version, log.length]);
+  const older = useData(() => (past ? api.chat(past.split("|")[0], Number(past.split("|")[1])) : Promise.resolve(undefined)), [past]);
+  const chatBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    void api.chat().then((lines) => setLog((now) => [...lines, ...now]), () => {});
+  }, []);
+  function say(who: ChatLine["who"], text: string) {
+    if (!text.trim()) return;
+    setLog((lines) => [...lines, { who, text: text.trim() }]);
+    void api.addChat({ who, text: text.trim().slice(0, 4000) }).catch(() => {});
+  }
+  function hearing(next: { you: string; ai: string }) {
+    partialRef.current = next;
+    setPartial(next);
+  }
+  function endTurn() {
+    const { you, ai } = partialRef.current;
+    hearing({ you: "", ai: "" });
+    say("you", you);
+    say("ai", ai);
+  }
   const [error, setError] = useState<string>();
   const [mode, setMode] = useState<"cash" | "upi">("cash");
 
-  const session = useRef<Listening | null>(null);
   // Speech callbacks outlive the render that created them, so they read refs.
   const pendingRef = useRef<Pending | undefined>(undefined);
   const busyRef = useRef(false);
   const modeRef = useRef(mode);
   const mounted = useRef(true);
-  const result = useRef<HTMLDivElement>(null);
   modeRef.current = mode;
 
-  const { data: today, error: todayError } = useData(api.today, [version]);
+  // Off every time the screen is opened: a listening microphone is always the owner's own choice.
+  const [handsFree, setHandsFree] = useState(false);
+  const wake = useRef<{ stop: () => void } | null>(null);
+  const toggle = useRef(() => {});
+  const heardTurn = useRef("");
+  const [wakeHeard, setWakeHeard] = useState("");
+
+  const { data: today, error: todayError } = useData(() => (isAdmin ? api.today() : Promise.resolve(undefined)), [version, isAdmin]);
+  const { data: people } = useData(api.customers, [version]);
+  const { data: products } = useData(api.items, [version]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      session.current?.abort();
-      stopSpeaking();
+      conversation.current?.stop();
     };
   }, []);
-
-  // Keep a new card clear of the floating button and the bottom bar on short screens.
-  useEffect(() => {
-    if (pending || reply || unknown) result.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [pending, reply, unknown]);
 
   function updatePending(next: Pending | undefined) {
     pendingRef.current = next;
@@ -67,46 +176,36 @@ export default function VoicePage({ version, onChanged }: Props) {
     setBusy(next);
   }
 
-  function stopListening() {
-    session.current?.abort();
-    session.current = null;
-    setListening(false);
-  }
-
-  function startListening() {
-    setError(undefined);
-    setTranscript("");
-    session.current?.abort();
-    session.current = listen(lang, {
-      onTranscript: setTranscript,
-      onError: setError,
-      onDone: (text) => {
-        session.current = null;
-        setListening(false);
-        if (text) void handle(text, true);
-      },
-    });
-    setListening(Boolean(session.current));
-  }
-
-  async function confirm() {
+  async function confirm(fromGemini = false): Promise<ToolResult> {
     const plan = pendingRef.current;
-    if (!plan || busyRef.current) return;
+    if (!plan || busyRef.current) return { status: "failed", message: t.nothingToConfirm };
+    if (plan.tapOnly && fromGemini) return { status: "failed", message: t.bill.tapOnly };
+    if (plan.needPhone && !validPhone(phoneRef.current)) {
+      setError(t.dup.sayNumber);
+      return { status: "failed", message: t.dup.sayNumber };
+    }
+    setError(undefined);
     updatePending(undefined);
-    stopListening();
     updateBusy(true);
+    note(t.stage.saving);
     try {
-      const outcome = await plan.run(modeRef.current);
+      const outcome = await plan.run(modeRef.current, phoneRef.current || undefined);
       history.current = []; // finished: the next command starts fresh
+      if (plan.clearsBill) keepBill([]);
+      note(t.stage.saved);
       onChanged();
-      if (!mounted.current) return;
+      if (!mounted.current) return { status: "saved", message: outcome.speech };
       setReply({ ...outcome, parser: plan.parser });
       // May be blocked after a spoken "haan"; the WhatsApp button is always shown too.
       if (outcome.orders?.length === 1) window.open(outcome.orders[0].whatsapp_url, "_blank", "noopener");
-      void speak(outcome.speech, lang);
+      say("ai", outcome.text);
+      if (!fromGemini) conversation.current?.decided(`The owner tapped Confirm. ${outcome.speech}`);
+      return { status: "saved", message: outcome.speech };
     } catch (reason) {
-      setError((reason as Error).message);
-      void speak((reason as Error).message, lang);
+      const message = (reason as Error).message;
+      setError(message);
+      if (!fromGemini) conversation.current?.decided(`Saving failed: ${message}`);
+      return { status: "failed", message };
     } finally {
       updateBusy(false);
     }
@@ -116,36 +215,121 @@ export default function VoicePage({ version, onChanged }: Props) {
     if (!pendingRef.current) return;
     history.current = [];
     updatePending(undefined);
-    stopListening();
+    note(t.stage.cancelled);
     setReply({ text: t.cancelled, speech: t.cancelled });
-    void speak(t.cancelled, lang);
+    say("ai", t.cancelled);
+    conversation.current?.decided("The owner tapped Cancel. Nothing was saved.");
   }
 
-  async function handle(raw: string, fromVoice: boolean) {
+  // ---- speech-to-speech
+  function stopConversation() {
+    endTurn();
+    conversation.current?.stop();
+    conversation.current = null;
+  }
+
+  function startLive() {
+    wake.current?.stop();
+    setError(undefined);
+    setPast("");
+    hearing({ you: "", ai: "" });
+    newTurn.current = true;
+    conversation.current = startConversation(key, languageInfo(lang).speech, {
+      onState: (state) => {
+        if (state === "ended") {
+          conversation.current = null;
+          if (mounted.current) endTurn();
+        }
+        if (state === "listening") setGeminiProblem("");
+        if (mounted.current) setLiveState(state);
+      },
+      onTranscript: (who, text) => {
+        const fresh = newTurn.current && who === "you";
+        if (fresh) {
+          endTurn();
+          if (!pendingRef.current) freshRequest();
+        }
+        if (who === "you") newTurn.current = false;
+        heardTurn.current = who === "you" ? (fresh ? text : heardTurn.current + text) : heardTurn.current;
+        hearing({ ...partialRef.current, [who]: partialRef.current[who] + text });
+      },
+      onTurnEnd: () => {
+        newTurn.current = true;
+        endTurn();
+        if (handsFree && isStopWord(heardTurn.current)) stopConversation();
+        heardTurn.current = "";
+      },
+      onLookup: (what, detail) => {
+        const step = { get_shop_data: t.stage.books, report: t.stage.report, get_news: t.stage.news, recall: t.stage.recall }[what];
+        if (step) note(detail ? `${step}: ${detail}` : step);
+      },
+      onProposal: async (id, intent) => {
+        const plan = await planned(intent);
+        updatePending(undefined);
+        setReply(undefined);
+        setUnknown(undefined);
+        setError(undefined);
+        if (plan.kind === "confirm") {
+          setMode(plan.payMode ?? "cash");
+          updatePending({ ...plan, parser: "llm", liveId: id });
+          const ask = plan.needPhone && !validPhone(plan.phone ?? "") ? ` ${t.dup.sayNumber}` : "";
+          return { status: "needs_confirmation", message: plan.speech + ask };
+        }
+        const message = plan.kind === "answer" ? plan.speech : t.notUnderstood;
+        if (plan.kind === "answer") setReply({ ...plan, parser: "llm" });
+        if (intent.type === "bill") onWake(); // show the list
+        return { status: "not_possible", message };
+      },
+      onConfirm: async (id) => {
+        if (pendingRef.current?.liveId !== id) return { status: "failed", message: t.nothingToConfirm };
+        return confirm(true);
+      },
+      onCancel: (id) => {
+        if (pendingRef.current?.liveId !== id) return;
+        updatePending(undefined);
+        setReply({ text: t.cancelled, speech: t.cancelled });
+      },
+      onProblem: (problem) => {
+        if (!mounted.current) return;
+        if (problem !== "idle" && problem !== "ended" && problem !== "mic") setGeminiProblem(problem);
+        setError(t.liveProblem(problem));
+      },
+    }, undefined, handsFree ? HANDS_FREE_IDLE_MS : undefined);
+  }
+
+  async function handle(raw: string) {
     const text = raw.trim();
     if (!text || busyRef.current) return;
-    setTranscript(text);
+    setPast("");
+    say("you", text);
     setError(undefined);
 
     if (pendingRef.current) {
       const decision = yesNo(text);
-      if (decision) return decision === "confirm" ? confirm() : cancel();
+      if (decision === "confirm" && pendingRef.current.tapOnly) return void say("ai", t.bill.tapOnly);
+      if (decision) return void (decision === "confirm" ? await confirm() : cancel());
     }
 
     updateBusy(true);
+    freshRequest();
+    note(t.stage.understanding);
     let plan: Plan;
     let parser: ParserName;
     try {
-      const intent = await api.parse(text, history.current);
+      const open = billRef.current.length ? [{ said: "(a bill is open)", replied: `Open bill: ${billText(billRef.current, t)}`.slice(0, 800) }] : [];
+      const intent = await api.parse(text, [...history.current.slice(open.length ? -2 : -3), ...open]);
       parser = intent.parser;
       setLlmError(intent.llm_error ?? undefined);
+      if (intent.llm_error) setGeminiProblem(intent.llm_error);
+      else if (intent.parser === "llm") setGeminiProblem("");
       if (intent.type === "confirm" || intent.type === "cancel") {
         updateBusy(false);
-        if (pendingRef.current) return intent.type === "confirm" ? confirm() : cancel();
+        if (intent.type === "confirm" && pendingRef.current?.tapOnly) return void say("ai", t.bill.tapOnly);
+        if (pendingRef.current) return void (intent.type === "confirm" ? await confirm() : cancel());
         setReply({ text: t.nothingToConfirm, speech: "", parser });
         return;
       }
-      plan = await planFor(intent, t);
+      plan = await planned(intent);
     } catch (reason) {
       updateBusy(false);
       setError((reason as Error).message);
@@ -156,7 +340,7 @@ export default function VoicePage({ version, onChanged }: Props) {
 
     // Background noise must not throw away a card that is waiting for "haan".
     if (plan.kind === "unknown" && pendingRef.current) {
-      void speak(t.sayYesNoShort, lang);
+      say("ai", t.sayYesNoShort);
       return;
     }
 
@@ -166,26 +350,40 @@ export default function VoicePage({ version, onChanged }: Props) {
     setAiReply(plan.kind === "unknown" ? plan.reply : undefined);
     const replied = plan.kind === "unknown" ? (plan.reply ?? "") : plan.text;
     history.current = [...history.current, { said: text, replied }].slice(-3);
+    say("ai", plan.kind === "unknown" ? (plan.reply ?? t.notUnderstood) : plan.text);
     if (plan.kind === "unknown") {
       setUnknown(parser);
-      void speak(plan.reply ?? t.notUnderstood, lang);
     } else if (plan.kind === "answer") {
       setReply({ ...plan, parser });
-      void speak(plan.speech, lang);
     } else {
-      const next = { ...plan, parser };
-      setMode("cash");
-      updatePending(next);
-      await speak(plan.speech, lang);
-      // After a spoken command, listen for "haan" / "nahi" once the card has been read.
-      if (fromVoice && mounted.current && pendingRef.current === next && !session.current) startListening();
+      setMode(plan.payMode ?? "cash");
+      updatePending({ ...plan, parser });
     }
+  }
+
+  /** The owner picked one of several people with the same name. */
+  async function choose(intent: Intent) {
+    const plan = await planned(intent);
+    setReply(undefined);
+    say("ai", plan.kind === "unknown" ? t.notUnderstood : plan.text);
+    if (plan.kind === "confirm") setMode(plan.payMode ?? "cash");
+    if (plan.kind === "confirm") updatePending({ ...plan, parser: "llm" });
+    else if (plan.kind === "answer") setReply(plan);
+  }
+
+  /** A button on the bill does the same as saying it. */
+  function billAction(bill_op: "remove" | "pay" | "account" | "clear", line?: BillLine) {
+    updatePending(undefined);
+    void choose({
+      type: "bill", bill_op, item_id: line?.item_id ?? null, item: line?.name ?? null, items: [], customer: null, customer_id: null,
+      qty: null, unit: null, amount: null, price: null, confidence: 1, parser: "rules", llm_error: null, reply: null,
+    });
   }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    stopListening();
-    void handle(typed, false);
+    if (busyRef.current) return; // keep the words until the last command is done
+    void handle(typed);
     setTyped("");
   }
 
@@ -196,62 +394,125 @@ export default function VoicePage({ version, onChanged }: Props) {
     return t.activitySold(`${num(entry.qty)} ${t.units[entry.unit ?? ""] ?? entry.unit} ${entry.item}`);
   }
 
+  const talking = liveState !== "ended";
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pending) card.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [pending]);
+  const micLabel = talking ? t.liveStop : t.liveStart;
+  const micText = { connecting: t.liveConnecting, listening: t.listening, speaking: t.liveSpeaking, ended: canTalkLive ? t.liveStart : t.past.needKey }[liveState];
+
   function toggleMic() {
-    if (listening) session.current?.stop();
-    else startListening();
+    if (talking) return stopConversation();
+    if (canTalkLive) startLive();
   }
+  toggle.current = toggleMic;
+
+  // Wait for "Kanakku" whenever hands-free is on and nothing else is using the microphone.
+  useEffect(() => {
+    if (!handsFree || !canTalkLive || talking || busy) return;
+    const waiting = listenForWake(
+      lang,
+      () => {
+        beep();
+        onWake();
+        toggle.current();
+      },
+      (reason) => {
+        setHandsFree(false);
+        setError(reason === "audio-capture" ? t.voice.noMic : t.voice.notAllowed);
+      },
+      setWakeHeard,
+    );
+    wake.current = waiting;
+    return waiting.stop;
+  }, [handsFree, canTalkLive, talking, busy, lang, t]);
+
+  const answered = useRef(0);
+  useEffect(() => {
+    if (talkRequest === answered.current || !canTalkLive) return;
+    answered.current = talkRequest;
+    if (!conversation.current) startLive();
+  }, [talkRequest, canTalkLive]);
+
+  const earlier = past ? (older.data ?? []) : log;
+  const lines = past ? earlier : [
+    ...earlier,
+    ...(["you", "ai"] as const).filter((who) => partial[who]).map((who) => ({ who, text: partial[who] })),
+  ];
+  useEffect(() => {
+    chatBox.current?.scrollTo({ top: chatBox.current.scrollHeight, behavior: "smooth" });
+  }, [log, partial, older.data, showLog]);
+
+  // The latest words from each side, shown large; the rest is in the transcript.
+  const lastYou = partial.you || [...log].reverse().find((line) => line.who === "you")?.text;
+  const lastSaid = partial.ai || [...log].reverse().find((line) => line.who === "ai")?.text;
+  const caption = lastSaid && ![pending?.text, reply?.text, aiReply, unknown ? t.notUnderstood : undefined].includes(lastSaid) ? lastSaid : undefined;
+  const talkedAbout = trail.length || partial.you || partial.ai ? `${lastYou ?? ""} ${lastSaid ?? ""}` : "";
+  const named = mentioned(people ?? [], talkedAbout);
+  const shownPeople = focus.customer ? (people ?? []).filter((c) => c.id === focus.customer) : named.length <= 2 ? named : [];
+  const shownItems = focus.items.length ? (products ?? []).filter((i) => focus.items.includes(i.id)) : mentioned(products ?? [], talkedAbout);
+
+  // Space bar starts and stops the microphone, except while typing or on another control.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (!visibleRef.current || event.code !== "Space" || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target as HTMLElement;
+      // The menu button that opened this screen still has the focus, so it does not count.
+      if (target.closest("input, textarea, select, a, summary, [contenteditable], button:not([data-tab])")) return;
+      event.preventDefault();
+      target.blur();
+      toggle.current();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
-    <div className="lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start lg:gap-6">
-      <div>
-      <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm lg:p-8">
-      <div className="flex flex-col items-center py-4">
-        <div className="relative">
-          {listening && <span className="mic-ring absolute inset-0 rounded-full bg-brand" />}
-          <button
-            onClick={toggleMic}
-            aria-label={listening ? t.micStop : t.micStart}
-            className="relative flex size-36 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-teal-200 active:scale-95"
-          >
-            {listening ? <Square className="size-14" fill="currentColor" /> : <Mic className="size-16" />}
-          </button>
-        </div>
-        <p className="mt-4 text-lg font-semibold">{listening ? t.listening : t.tapAndSpeak}</p>
-        <p aria-live="polite" className="mt-1 min-h-7 text-center text-lg text-slate-600">
-          {transcript && `“${transcript}”`}
-        </p>
-        {!listeningSupported() && <p className="mt-1 text-center text-sm text-brand-dark">{t.voice.unsupported}</p>}
-      </div>
-
-      <form onSubmit={submit} className="flex gap-2">
-        <input
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          placeholder={t.typeHere}
-          aria-label={t.typeCommand}
-          className="min-h-13 min-w-0 flex-1 rounded-xl border border-slate-300 px-4 text-lg outline-none focus:border-brand"
-        />
-        <button type="submit" aria-label={t.send} className="flex min-h-13 w-14 items-center justify-center rounded-xl bg-brand text-white">
-          <SendHorizontal />
+    <>
+    <div hidden={!visible} className="page lg:flex lg:h-full lg:flex-col">
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h2 className="min-w-0 text-2xl font-extrabold">{t.talkTitle}</h2>
+        <button type="button" onClick={() => setShowLog(true)} className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold">
+          <History className="size-4" /> {t.stage.transcript}
         </button>
-      </form>
-
-      <GeminiKey />
       </div>
 
-      <ErrorNote message={error} />
-      {llmError && !busy && (
-        <p data-testid="llm-error" role="status" className="mt-3 rounded-xl bg-amber-100 p-3 font-medium text-amber-900">
-          {t.geminiProblem(llmError)} {t.usedRules}
-        </p>
-      )}
-      {busy && <Loading label={t.understanding} />}
-
-      <div ref={result}>
+      <div className="lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-1 lg:gap-5">
+        <section aria-label={t.stage.screen} className="hero flex flex-col gap-4 rounded-3xl border border-slate-200 p-4 shadow-sm lg:min-h-0 lg:p-5">
+          <div tabIndex={0} role="group" aria-label={t.stage.working} className="space-y-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+          {!trail.length && !pending && !reply && !unknown && !bill.length && !talking && !error && (
+            <div className="flex h-full flex-col items-center justify-center gap-3 py-6 text-center">
+              <p className="max-w-sm text-slate-600">{t.stage.idle}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {t.examples.map((example) => (
+                  <button key={example} type="button" onClick={() => void handle(example)} className="min-h-11 rounded-full border border-slate-300 bg-white px-4 py-2 font-semibold">{example}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {bill.length > 0 && <BillCard bill={bill} onRemove={(line) => billAction("remove", line)} onAction={(op) => billAction(op)} />}
+        {(lastYou || caption) && (trail.length > 0 || talking) && (
+          <div className="rise space-y-2">
+            {lastYou && <p className="text-slate-600"><span className="text-xs font-bold uppercase">{t.stage.you}</span><br />“{lastYou}”</p>}
+            {caption && <p data-testid="ai-caption" className="whitespace-pre-line rounded-2xl border border-slate-200 bg-white p-4 text-lg font-medium">{caption}</p>}
+          </div>
+        )}
+        <ErrorNote message={error} />
+        {llmError && !busy && (
+          <p data-testid="llm-error" role="status" className="rounded-xl bg-amber-100 p-3 font-medium text-amber-900">
+            {t.geminiProblem(llmError)} {t.usedRules}
+          </p>
+        )}
+        {busy && <Loading label={t.understanding} />}
         {pending && (
-          <Card className="mt-4 !border-2 !border-brand bg-brand-soft">
+          <div ref={card} className="scroll-mb-24">
+          <Card className="rise !border-2 !border-brand">
             <ParserBadge parser={pending.parser} />
             <p className="my-3 text-2xl font-bold leading-snug">{pending.text}</p>
+            {pending.needPhone && (
+              <input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" maxLength={25} placeholder={t.dup.phoneAsk} aria-label={t.dup.phoneAsk} className="mb-3 min-h-12 w-full rounded-xl border border-slate-300 px-3 text-lg outline-none focus:border-brand" />
+            )}
             {pending.askMode && (
               <div className="mb-3 grid grid-cols-2 gap-2">
                 {(["cash", "upi"] as const).map((option) => (
@@ -267,7 +528,7 @@ export default function VoicePage({ version, onChanged }: Props) {
               </div>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => void confirm()} className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-green-700 text-lg font-bold text-white">
+              <button onClick={() => void confirm()} disabled={pending.needPhone && !validPhone(phone)} className="disabled:opacity-50 flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand text-lg font-bold text-white">
                 <Check /> {t.confirm}
               </button>
               <button onClick={cancel} className="flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white text-lg font-bold">
@@ -276,12 +537,22 @@ export default function VoicePage({ version, onChanged }: Props) {
             </div>
             <p className="mt-2 text-center text-sm text-slate-600">{t.sayYesNo}</p>
           </Card>
+          </div>
         )}
 
         {reply && (
-          <Card className="mt-4">
+          <Card className="rise">
             {reply.parser && <ParserBadge parser={reply.parser} />}
             <p className="mt-2 whitespace-pre-line text-xl font-semibold">{reply.text}</p>
+            {reply.choices?.map((choice) => (
+              <button
+                key={choice.label}
+                onClick={() => void choose(choice.intent)}
+                className="mt-2 flex min-h-12 w-full items-center rounded-xl border-2 border-brand px-4 text-left font-bold text-brand-dark"
+              >
+                {choice.label}
+              </button>
+            ))}
             {reply.orders?.map((order) => (
               <div key={order.id} className="mt-3">
                 <WhatsAppLink href={order.whatsapp_url}>WhatsApp: {order.distributor_name}</WhatsAppLink>
@@ -291,7 +562,7 @@ export default function VoicePage({ version, onChanged }: Props) {
         )}
 
         {unknown && (
-          <Card className="mt-4">
+          <Card className="rise">
             <ParserBadge parser={unknown} />
             <p className="my-2 text-xl font-bold">{aiReply ?? t.notUnderstood}</p>
             <div className="flex flex-wrap gap-2">
@@ -299,8 +570,7 @@ export default function VoicePage({ version, onChanged }: Props) {
                 <button
                   key={example}
                   onClick={() => {
-                    stopListening();
-                    void handle(example, false);
+                                    void handle(example);
                   }}
                   className="min-h-11 rounded-full border-2 border-brand px-4 py-2 text-left font-semibold text-brand-dark"
                 >
@@ -310,12 +580,43 @@ export default function VoicePage({ version, onChanged }: Props) {
             </div>
           </Card>
         )}
-      </div>
 
-      </div>
+          <DataScreen customers={shownPeople} items={shownItems} version={version} />
+          </div>
+          <form onSubmit={submit} className="flex gap-2">
+        <input
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          placeholder={t.typeHere}
+          aria-label={t.typeCommand}
+          className="min-h-13 min-w-0 flex-1 rounded-xl border border-slate-300 px-4 text-lg outline-none focus:border-brand"
+        />
+        <button type="submit" aria-label={t.send} className="flex min-h-13 w-14 items-center justify-center rounded-xl bg-brand text-white">
+          <SendHorizontal />
+        </button>
+      </form>
+        </section>
 
-      <aside className="mt-5 lg:mt-0 lg:rounded-3xl lg:border lg:border-slate-200 lg:bg-white lg:p-6 lg:shadow-sm">
-      <h2 className="mb-2 text-lg font-bold">{t.statsTitle}</h2>
+        <aside className="mt-4 space-y-4 lg:mt-0 lg:flex lg:min-h-0 lg:flex-col lg:gap-4 lg:space-y-0">
+        <section data-testid="trail" className="shrink-0 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 text-lg font-bold">{t.stage.working}</h2>
+          {trail.length === 0 && <p className="flex items-center gap-2 text-slate-600"><span className="size-2.5 rounded-full bg-green-600" />{t.stage.ready}</p>}
+          <ol className="space-y-3">
+            {trail.map((step, i) => {
+              const running = i === trail.length - 1 && (busy || step === t.stage.waiting || liveState === "connecting");
+              return (
+                <li key={`${i}${step}`} className="rise flex items-start gap-3 font-medium">
+                  {running ? <LoaderCircle className="mt-0.5 size-5 shrink-0 animate-spin text-brand-dark" /> : <CircleCheck className="mt-0.5 size-5 shrink-0 text-green-700" />}
+                  <span className="min-w-0 break-words">{step}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+
+        {isAdmin && (
+        <section tabIndex={0} aria-label={t.statsTitle} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+          <h2 className="mb-2 text-lg font-bold">{t.statsTitle}</h2>
       <ErrorNote message={todayError} />
       {!today && !todayError && <Loading />}
       {today && (
@@ -350,7 +651,79 @@ export default function VoicePage({ version, onChanged }: Props) {
           </ul>
         </>
       )}
-      </aside>
+        </section>
+        )}
+        </aside>
+      </div>
     </div>
+
+    <div ref={drag.box} style={drag.style} className="pointer-events-none fixed bottom-20 right-3 z-30 flex items-end gap-2 lg:bottom-2 lg:left-14 lg:right-auto lg:w-32 lg:flex-col lg:items-center">
+      {(visible || talking) && (
+        <div className={`rise pointer-events-auto max-w-[13rem] rounded-2xl border border-slate-200 bg-white p-2 text-center shadow-xl lg:max-w-none`}>
+          <p data-testid="mic-state" aria-live="polite" className={`${talking || canTalkLive ? "" : "sr-only lg:not-sr-only"} text-xs font-semibold leading-snug`}>{micText}</p>
+          {canTalkLive && <p className="hidden text-xs text-slate-600 lg:[@media(min-height:46rem)]:block">{t.spaceHint}</p>}
+          {canTalkLive && wakeSupported() && (
+            <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 text-sm font-semibold">
+              <input type="checkbox" role="switch" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} className="size-5 accent-brand" />
+              {t.handsFree}
+            </label>
+          )}
+          {handsFree && <p role="status" className="text-xs text-brand-dark">{t.handsFreeHint}</p>}
+          {handsFree && !talking && wakeHeard && <p data-testid="wake-heard" className="max-w-32 truncate text-xs text-slate-600">“{wakeHeard}”</p>}
+        </div>
+      )}
+      <div className="pointer-events-auto relative shrink-0">
+        {talking && <span className="mic-ring absolute inset-0 rounded-full bg-brand" />}
+        <button
+          onPointerDown={drag.onPointerDown}
+          onClick={() => {
+            if (drag.wasDrag()) return;
+            if (!visible) onWake(); // show the screen that goes with the conversation
+            toggleMic();
+          }}
+          aria-disabled={visible && !canTalkLive}
+          aria-label={micLabel}
+          className="relative flex size-20 items-center justify-center rounded-full bg-[#fbbf24] shadow-xl ring-4 ring-brand-soft transition-transform hover:scale-105 active:scale-95 touch-none cursor-grab aria-disabled:opacity-60 active:cursor-grabbing lg:size-24"
+        >
+          <Bot state={liveState === "speaking" ? "speaking" : talking ? "listening" : "idle"} className="pointer-events-none size-16 lg:size-20" />
+        </button>
+      </div>
+    </div>
+
+      {showLog && (
+        <>
+          <button type="button" tabIndex={-1} aria-hidden="true" onClick={closeLog} className={`${closing ? "fade-out" : "fade-in"} fixed inset-0 z-30 cursor-default bg-black/50 active:!transform-none`} />
+          <div role="dialog" aria-label={t.stage.transcript} className={`${closing ? "slide-out" : "slide-in"} fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-slate-200 bg-white p-4 shadow-2xl`}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xl font-extrabold">{t.stage.transcript}</h2>
+              <button type="button" onClick={closeLog} aria-label={t.dup.close} className="flex size-11 items-center justify-center rounded-xl border border-slate-300">
+                <X />
+              </button>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <select value={past} onChange={(e) => setPast(e.target.value)} aria-label={t.past.history} className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2 text-sm font-semibold">
+                <option value="">{t.past.now}</option>
+                {days.data?.map((d) => (
+                  <option key={`${d.day}|${d.user_id}`} value={`${d.day}|${d.user_id}`}>{d.day} · {d.user}</option>
+                ))}
+              </select>
+              <button type="button" onClick={() => void downloadFile(past ? `/chat/transcript.txt?day=${past.split("|")[0]}&user_id=${past.split("|")[1]}` : "/chat/transcript.txt").catch((e: Error) => setError(e.message))} className="min-h-11 rounded-xl border-2 border-slate-300 px-3 text-sm font-bold">
+                {t.past.download}
+              </button>
+            </div>
+            <div ref={chatBox} tabIndex={0} aria-label={t.past.history} role="region" className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-slate-200 py-3">
+              <div role="log" className="flex flex-col gap-3">
+                {lines.length === 0 && <p className="text-center text-slate-600">{t.past.empty}</p>}
+                {lines.map((line, i) => (
+                  <p key={i} className={`max-w-[90%] shrink-0 whitespace-pre-line rounded-2xl px-4 py-3 ${line.who === "you" ? "self-end bg-slate-100" : "self-start border border-slate-200 font-medium"}`}>
+                    {line.who === "you" ? `“${line.text}”` : line.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </>
   );
 }

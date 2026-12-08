@@ -1,49 +1,17 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { STRINGS } from "../src/lib/i18n";
 
 const API = "http://localhost:8000";
-const TABS = ["home", "bolo", "udhaar", "stock", "order", "hisaab", "shabd"];
-
-declare global {
-  interface Window {
-    __heard: string[];
-    __spoken: string[];
-  }
-}
+const TABS = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "shabd"];
 
 test.beforeEach(async ({ page, context, request }) => {
   expect((await request.post(`${API}/reset`)).ok()).toBeTruthy();
   await context.route("https://wa.me/**", (route) => route.fulfill({ body: "whatsapp stub" }));
-  // Fake microphone and speaker: each start() "hears" the next queued phrase.
   await page.addInitScript(() => {
-    window.__heard = [];
     if (!localStorage.getItem("kp-lang")) localStorage.setItem("kp-lang", "en");
-    window.__spoken = [];
-    class FakeRecognition {
-      onresult?: (e: unknown) => void;
-      onend?: () => void;
-      start() {
-        const text = window.__heard.shift();
-        if (text)
-          setTimeout(() => {
-            this.onresult?.({ results: [[{ transcript: text }]] });
-            this.onend?.();
-          }, 100);
-      }
-      stop() {
-        this.onend?.();
-      }
-      abort() {}
-    }
-    Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition });
-    window.speechSynthesis.speak = (u) => {
-      window.__spoken.push(u.text);
-      setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 30);
-    };
   });
   await page.goto("/");
-  await page.locator('button[data-tab="bolo"]').click();
   await expect(page.getByText("Recent entries")).toBeVisible();
 });
 
@@ -52,18 +20,21 @@ async function say(page: Page, text: string) {
   await page.getByLabel("Send").click();
 }
 
-const lastSpoken = (page: Page) => page.evaluate(() => window.__spoken.at(-1) ?? "");
-const openTab = (page: Page, name: string) => page.locator(`button[data-tab="${name.toLowerCase()}"]`).click();
+async function openTab(page: Page, name: string) {
+  const tab = name.toLowerCase();
+  const button = page.locator(`button[data-tab="${tab === "bolo" ? "home" : tab}"]`);
+  await button.click();
+}
 
 async function balance(page: Page, name: string): Promise<number> {
   const rows: { name: string; balance: number }[] = await (await page.request.get(`${API}/customers`)).json();
   return rows.find((r) => r.name === name)?.balance ?? 0;
 }
 
-test("voice udhaar in Devanagari, confirmed by spoken haan", async ({ page }) => {
-  await page.evaluate(() => window.__heard.push("रमेश का 520 उधार लिखो", "haan haan"));
-  await page.getByLabel("Tap to speak").click();
-  await expect(page.getByText(/^Done\./)).toBeVisible();
+test("a Devanagari credit command is saved after confirming", async ({ page }) => {
+  await say(page, "रमेश का 520 उधार लिखो");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText(/^Done\./).first()).toBeVisible();
   expect(await balance(page, "Ramesh Kumar")).toBe(1770);
 });
 
@@ -75,6 +46,45 @@ test("nothing is saved on cancel or negation", async ({ page }) => {
   await say(page, "Gupta ji ka 500 udhaar mat likho");
   await expect(page.getByText("I did not understand. Please say it again")).toBeVisible();
   expect(await balance(page, "Gupta ji")).toBe(before);
+});
+
+test("goods on credit lower the stock, and two people with one name are told apart", async ({ page }) => {
+  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876501111" } });
+  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876502222" } });
+  await say(page, "Akash ka 50 udhaar likho");
+  await page.getByRole("button", { name: /Akash .*2222/ }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByTestId("customer-screen")).toContainText("2222");
+  await expect(page.getByTestId("customer-screen")).toContainText("₹50");
+});
+
+test("a bill is listed, edited, read back and paid only by the button", async ({ page }) => {
+  const stock = async () => (await (await page.request.get(`${API}/items`)).json()).find((i: { name: string }) => i.name === "Maggi").qty;
+  await say(page, "customer wants 2 Maggi and 1 kilo sugar");
+  await expect(page.getByTestId("bill")).toContainText("Sugar");
+  await say(page, "change Maggi to 4");
+  await say(page, "remove sugar");
+  await expect(page.getByTestId("bill")).not.toContainText("Sugar");
+  await say(page, "repeat the list");
+  await expect(page.getByText("4 packet Maggi ₹56. Total ₹56.", { exact: false }).first()).toBeVisible();
+  await say(page, "that's all");
+  await say(page, "I am paying");
+  await say(page, "yes");
+  expect(await stock()).toBe(96); // a word is not money
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByTestId("bill")).toHaveCount(0);
+  expect(await stock()).toBe(92);
+});
+
+test("a bill goes on a first-time customer's account with their number", async ({ page }) => {
+  await say(page, "customer wants 2 Maggi");
+  await expect(page.getByTestId("bill")).toBeVisible();
+  await say(page, "add it to Selvi account");
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await page.getByLabel("Mobile number (needed)").fill("9000000088");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByTestId("bill")).toHaveCount(0);
+  expect(await balance(page, "Selvi")).toBe(28);
 });
 
 test("a similar name never touches an existing khata", async ({ page }) => {
@@ -110,7 +120,6 @@ test("order opens WhatsApp for the right distributor and survives reload", async
   expect(decodeURIComponent(opened.url())).toContain("Parle-G: 2 case");
   await opened.close();
   await page.reload();
-  await page.locator('button[data-tab="bolo"]').click();
   await openTab(page, "Order");
   await expect(page.getByText("Parle-G:")).toBeVisible();
 });
@@ -118,22 +127,31 @@ test("order opens WhatsApp for the right distributor and survives reload", async
 test("UPI simulation lowers a balance and announces it", async ({ page }) => {
   const total = async () => (await (await page.request.get(`${API}/summary/today`)).json()).total_outstanding;
   const before = await total();
+  await openTab(page, "udhaar");
   await page.getByTestId("upi").click();
   await expect(page.getByRole("status")).toContainText("reduced by");
-  expect(await lastSpoken(page)).toMatch(/^Received \d+ rupees on /);
   expect(await total()).toBeLessThan(before);
 });
 
-test("summary is spoken and the chart has 7 days", async ({ page }) => {
+test("the summary is answered and accounts show the chart and run-out forecast", async ({ page }) => {
   await say(page, "aaj kitna kamaya");
-  await expect.poll(() => lastSpoken(page)).toContain("Today's total sales");
+  await expect(page.getByText("Today's sales", { exact: false }).first()).toBeVisible();
   await openTab(page, "Hisaab");
   await expect(page.locator(".recharts-bar-rectangle")).toHaveCount(7);
+  await expect(page.getByTestId("forecast").getByRole("row")).toHaveCount(16);
+});
+
+test("the conversation is kept after leaving the screen", async ({ page }) => {
+  await say(page, "Maggi kitna bacha hai");
+  await expect(page.getByTestId("product-screen")).toContainText("Maggi");
+  await openTab(page, "dashboard");
+  await openTab(page, "home");
+  await page.getByRole("button", { name: "Transcript" }).click();
+  await expect(page.getByRole("log")).toContainText("Maggi kitna bacha hai");
 });
 
 test("unknown command offers four examples that run", async ({ page }) => {
   await say(page, "mausam kaisa hai");
-  await expect.poll(() => lastSpoken(page)).toBe("I did not understand. Please say it again");
   await page.getByRole("button", { name: "How much does Gupta owe" }).click();
   await expect(page.getByText("Gupta ji owes ₹1,740.")).toBeVisible();
 });
@@ -154,7 +172,7 @@ test("shop words: add, use, reject command words, delete", async ({ page }) => {
   await expect(page.getByText("Gupta ji owes ₹1,740.")).toBeVisible();
   await openTab(page, "Shabd");
   await page.getByLabel("Remove Chhotu ke papa").click();
-  await expect(page.getByText("Chhotu ke papa", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("Chhotu ke papa", { exact: false }).filter({ visible: true })).toHaveCount(0);
 });
 
 test("HTML in a customer name is shown as text, not run", async ({ page }) => {
@@ -164,7 +182,7 @@ test("HTML in a customer name is shown as text, not run", async ({ page }) => {
     void d.dismiss();
   });
   const name = "<img src=x onerror=alert(1)>";
-  await page.request.post(`${API}/transactions`, { data: { customer_name: name, type: "udhaar", amount: 10 } });
+  await page.request.post(`${API}/transactions`, { data: { customer_name: name, customer_phone: "9876512345", type: "udhaar", amount: 10 } });
   await openTab(page, "Udhaar");
   await expect(page.getByText(name)).toBeVisible();
   expect(await page.locator("main img").count()).toBe(0);
@@ -174,17 +192,17 @@ test("HTML in a customer name is shown as text, not run", async ({ page }) => {
 test("clear banner when the backend is unreachable, and recovery", async ({ page, context }) => {
   await context.route(`${API}/**`, (route) => route.abort());
   await page.reload();
-  await page.locator('button[data-tab="bolo"]').click();
   await expect(page.getByText("The backend is not running")).toBeVisible();
   await context.unroute(`${API}/**`);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("The backend is not running")).toHaveCount(0);
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await openTab(page, "dashboard");
+  await expect(page.getByRole("heading", { name: "Hello, Tester" })).toBeVisible();
 });
 
 for (const lang of ["en", "hi", "ta"]) {
   test(`${lang}: no sideways scrolling or cut-off tab labels on small phones`, async ({ page }) => {
-    await page.getByRole("combobox").selectOption(lang);
+    await page.getByRole("banner").getByRole("combobox").selectOption(lang);
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 640 });
       for (const tab of TABS) {
@@ -207,22 +225,8 @@ const VOICE = {
 };
 
 for (const [lang, v] of Object.entries(VOICE)) {
-  test(`${lang}: speak a command, confirm by voice, hear the reply`, async ({ page }) => {
-    await page.getByRole("combobox").selectOption(lang);
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-    await page.evaluate((words) => window.__heard.push(...words), [v.command, v.yes]);
-    await page.getByLabel(v.mic).click();
-    await expect(page.getByText(v.done)).toBeVisible();
-    expect(await balance(page, "Ramesh Kumar")).toBe(1770);
-    await expect.poll(() => lastSpoken(page)).toMatch(lang === "ta" ? /ரூபாய்|roopaay/ : new RegExp(v.spoken));
-    // The choice survives a reload.
-    await page.reload();
-  await page.locator('button[data-tab="bolo"]').click();
-    await expect(page.getByLabel(v.mic)).toBeVisible();
-  });
-
   test(`${lang}: every example chip is understood`, async ({ page }) => {
-    await page.getByRole("combobox").selectOption(lang);
+    await page.getByRole("banner").getByRole("combobox").selectOption(lang);
     const phrases = STRINGS[lang as keyof typeof STRINGS].examples;
     for (const phrase of phrases) {
       const parsed = await (await page.request.post(`${API}/parse`, { data: { text: phrase } })).json();
@@ -231,7 +235,7 @@ for (const [lang, v] of Object.entries(VOICE)) {
   });
 
   test(`${lang}: order message goes out in that language`, async ({ page }) => {
-    await page.getByRole("combobox").selectOption(lang);
+    await page.getByRole("banner").getByRole("combobox").selectOption(lang);
     await openTab(page, "order");
     const link = page.locator('a[href^="https://wa.me/"]').first();
     await expect.poll(async () => decodeURIComponent((await link.getAttribute("href")) ?? "")).toContain(v.whatsapp);

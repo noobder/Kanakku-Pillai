@@ -121,6 +121,18 @@ def match_customer(name: str, context: ShopContext) -> CustomerRef | None:
     return next((c for c in context.customers if c.id == ident), None)
 
 
+def namesakes(name: str, context: ShopContext) -> list[CustomerRef]:
+    """Everyone who could be meant, when that is more than one person."""
+    wanted = [t for t in normalize(name).split() if t not in HONORIFICS]
+    if not wanted:
+        return []
+    words = lambda c: [t for t in normalize(c.name).split() if t not in HONORIFICS]
+    same = [c for c in context.customers if words(c) == wanted]
+    if len(wanted) == 1:  # "Akash" could be Akash Kumar or Akash M
+        same = [c for c in context.customers if words(c)[:1] == wanted]
+    return same if len(same) > 1 else []
+
+
 def match_item(name: str, context: ShopContext) -> ItemRef | None:
     for word in context.shop_words:
         if word.target_type == "item" and normalize(word.word) == normalize(name):

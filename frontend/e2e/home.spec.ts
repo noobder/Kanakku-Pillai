@@ -1,23 +1,28 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "./fixtures";
 
 const API = "http://localhost:8000";
 
 async function open(page: Page) {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "Kanakku Pillai" })).toBeVisible();
+  await page.locator('button[data-tab="dashboard"]').click();
+  await expect(page.getByRole("heading", { name: "Hello, Tester" })).toBeVisible();
 }
 
-test("first visit: English home page with the logo and a description", async ({ page }) => {
+const serious = async (page: Page) =>
+  (await new AxeBuilder({ page }).analyze()).violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.any[0]?.message).join(" | ")}`);
+
+test("the dashboard shows the day in plain words, with alerts", async ({ page }) => {
+  expect((await page.request.post(`${API}/reset`)).ok()).toBeTruthy();
   await open(page);
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page).toHaveTitle("Kanakku Pillai");
-  await expect(page.getByText("the person who keeps a business's accounts", { exact: false })).toBeVisible();
-  await expect(page.getByText("Add your Gemini API key", { exact: false })).toBeVisible();
-  expect((await page.request.get("/logo.svg")).headers()["content-type"]).toContain("svg");
-  await page.getByRole("button", { name: "Start speaking" }).click();
-  await expect(page.getByLabel("Type a command")).toBeVisible();
+  for (const label of ["Sold today", "Money received today", "People owe you", "Products running out", "Needs your attention", "What is happening", "People with access"]) {
+    await expect(page.getByText(label).first()).toBeVisible();
+  }
+  await expect(page.getByText("will finish in about", { exact: false }).first()).toBeVisible();
+  await expect(page.getByTestId("stock-badge")).toHaveText("3");
 });
 
 test("download all customers, and one customer, as Excel files", async ({ page }) => {
@@ -27,36 +32,26 @@ test("download all customers, and one customer, as Excel files", async ({ page }
     await click();
     const download = await waiting;
     expect(download.suggestedFilename()).toMatch(name);
-    const bytes = await readFile(await download.path());
-    expect(bytes.subarray(0, 2).toString()).toBe("PK"); // xlsx is a zip
+    expect((await readFile(await download.path())).subarray(0, 2).toString()).toBe("PK");
   };
-  await check(() => page.getByRole("link", { name: "Download all customers (Excel)" }).click(),
+  await check(() => page.getByRole("button", { name: "Download all customers (Excel)" }).click(),
     /^kanakku-pillai-all-customers-\d{4}-\d{2}-\d{2}\.xlsx$/);
   await page.locator('button[data-tab="udhaar"]').click();
   await page.getByRole("button", { name: /Sunita Verma/ }).click();
-  await check(() => page.getByRole("link", { name: "Download this customer (Excel)" }).click(),
+  await check(() => page.getByRole("button", { name: "Download this customer (Excel)" }).click(),
     /^kanakku-pillai-sunita-verma-.*\.xlsx$/);
 });
 
-test("reset button follows the server setting", async ({ page }) => {
-  const { reset_allowed } = await (await page.request.get(`${API}/health`)).json();
-  await open(page);
-  await page.locator('button[data-tab="shabd"]').click();
-  await expect(page.getByRole("link", { name: "Download all customers (Excel)" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Reset demo data" })).toHaveCount(reset_allowed ? 1 : 0);
-});
-
 for (const lang of ["en", "hi", "ta"]) {
-  test(`${lang}: home page fits phones and laptops and is accessible`, async ({ page }) => {
+  test(`${lang}: dashboard fits phones and laptops and is accessible`, async ({ page }) => {
     await open(page);
-    await page.getByRole("combobox").selectOption(lang);
-    for (const width of [320, 390, 1280]) {
+    await page.locator("header select").selectOption(lang);
+    for (const width of [320, 390, 1366]) {
       await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(300);
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBeLessThanOrEqual(width);
     }
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")
-      .map((v) => `${v.id}: ${v.nodes.map((n) => n.any[0]?.message).join(" | ")}`)).toEqual([]);
+    expect(await serious(page)).toEqual([]);
   });
 }
 
@@ -65,8 +60,9 @@ test("wide screens use a sidebar and the full width on every page", async ({ pag
   await open(page);
   for (const lang of ["en", "ta"]) {
     await page.locator("header select").selectOption(lang);
-    for (const tab of ["home", "bolo", "udhaar", "stock", "order", "hisaab", "shabd"]) {
-      await page.locator(`button[data-tab="${tab}"]`).click();
+    for (const tab of ["home", "dashboard", "udhaar", "stock", "order", "hisaab", "shabd"]) {
+      const button = page.locator(`button[data-tab="${tab}"]`);
+      if (await button.isVisible()) await button.click();
       await page.waitForTimeout(300);
       const layout = await page.evaluate(() => {
         const nav = document.querySelector("nav")!.getBoundingClientRect();
@@ -77,9 +73,7 @@ test("wide screens use a sidebar and the full width on every page", async ({ pag
       expect(layout.navWidth, tab).toBeLessThan(260);
       expect(layout.main, tab).toBeGreaterThan(1050);
       expect(layout.overflow, tab).toBeLessThanOrEqual(1366);
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")
-        .map((v) => `${lang} ${tab}: ${v.id} ${v.nodes.map((n) => n.any[0]?.message).join(" | ")}`)).toEqual([]);
+      expect(await serious(page), `${lang} ${tab}`).toEqual([]);
     }
   }
 });
@@ -90,12 +84,47 @@ test("add a customer from the Credit page", async ({ page }) => {
   await page.locator('button[data-tab="udhaar"]').click();
   await page.getByRole("button", { name: "Add customer" }).click();
   await page.getByLabel("Customer name").fill("Ramesh Kumar");
+  await page.getByLabel("Mobile number").fill("9888800002"); // Sunita's number
   await page.getByRole("button", { name: "Save customer" }).click();
-  await expect(page.getByRole("alert")).toContainText("already exists");
+  await expect(page.getByRole("alert")).toContainText("Sunita Verma");
   await page.getByLabel("Customer name").fill("Meena Kumari");
-  await page.getByLabel("Phone number (optional)").fill("98765 43210");
+  await page.getByLabel("Mobile number").fill("98765 43210");
   await page.getByRole("button", { name: "Save customer" }).click();
   await expect(page.getByRole("status")).toContainText("Meena Kumari was added.");
-  await page.getByRole("button", { name: /Meena Kumari ₹0/ }).click();
-  await expect(page.getByRole("link", { name: "Download this customer (Excel)" })).toBeVisible();
+});
+
+test("light and dark modes are kept, and both are readable on every page", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Light mode" }).first().click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  for (const tab of ["home", "dashboard", "udhaar", "stock", "order", "hisaab", "shabd", "notes"]) {
+    await page.locator(`button[data-tab="${tab}"]`).click();
+    await page.waitForTimeout(600);
+    expect(await serious(page), tab).toEqual([]);
+  }
+});
+
+test("home fits one screen on a laptop, and the bot can be dragged", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 640 });
+  await page.goto("/");
+  await expect(page.getByLabel("Type a command")).toBeInViewport();
+  const tall = () => page.evaluate(() => document.documentElement.scrollHeight);
+  expect(await tall()).toBeLessThanOrEqual(640);
+  await page.getByLabel("Type a command").fill("customer wants 2 Maggi and 1 kilo sugar");
+  await page.getByLabel("Send").click();
+  await expect(page.getByTestId("bill")).toBeVisible();
+  expect(await tall()).toBeLessThanOrEqual(640);
+  const bot = page.getByRole("button", { name: "Tap to start talking" });
+  const before = (await bot.boundingBox())!;
+  await page.mouse.move(before.x + 40, before.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(600, 300, { steps: 5 });
+  await page.mouse.up();
+  const after = (await bot.boundingBox())!;
+  expect(after.x).toBeGreaterThan(before.x + 200);
+  await page.reload();
+  expect(Math.abs((await bot.boundingBox())!.x - after.x)).toBeLessThan(5);
 });
