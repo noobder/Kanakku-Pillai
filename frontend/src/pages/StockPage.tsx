@@ -1,4 +1,4 @@
-import { Mic, PackagePlus, Pencil, Search, Upload } from "lucide-react";
+import { PackagePlus, Pencil, Search, Upload } from "lucide-react";
 import { useState } from "react";
 import ProductForm from "../components/ProductForm";
 import ProductUpload from "../components/ProductUpload";
@@ -15,10 +15,9 @@ interface Props {
   version: number;
   onChanged: () => void;
   open?: "add-product" | "upload";
-  onVoice: () => void;
 }
 
-export default function StockPage({ version, onChanged, open, onVoice }: Props) {
+export default function StockPage({ version, onChanged, open }: Props) {
   const { lang, t } = useI18n();
   const p = t.products;
   const isAdmin = useIsAdmin();
@@ -71,9 +70,6 @@ export default function StockPage({ version, onChanged, open, onVoice }: Props) 
         <h2 className="mr-auto text-2xl font-extrabold">{p.title} <span className="text-base font-semibold text-slate-600">({data.length})</span></h2>
         <button onClick={() => show("add")} className="flex min-h-12 items-center gap-2 rounded-xl bg-brand px-4 font-bold text-white">
           <PackagePlus className="size-5" /> {p.add}
-        </button>
-        <button onClick={onVoice} className="flex min-h-12 items-center gap-2 rounded-xl border-2 border-brand bg-white px-4 font-bold text-brand-dark">
-          <Mic className="size-5" /> {p.addByVoice}
         </button>
         {isAdmin && <button onClick={() => show("upload")} className="flex min-h-12 items-center gap-2 rounded-xl border-2 border-brand bg-white px-4 font-bold text-brand-dark">
           <Upload className="size-5" /> {p.upload}

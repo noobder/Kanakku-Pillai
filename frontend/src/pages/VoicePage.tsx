@@ -6,7 +6,7 @@ import DataScreen, { mentioned } from "../components/DataScreen";
 import Bot from "../components/Bot";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Card, ErrorNote, Loading, ParserBadge, SectionTitle, WhatsAppLink } from "../components/ui";
-import { api, downloadFile, type Activity, type ChatLine, type ParserName, type Turn } from "../lib/api";
+import { api, downloadFile, type Activity, type ChatLine, type ParserName, type Turn, type View } from "../lib/api";
 import { planFor, yesNo, type Outcome, type Plan } from "../lib/commands";
 import { inr, num, when } from "../lib/format";
 import { geminiKey, onGeminiKeyChange } from "../lib/gemini";
@@ -18,10 +18,17 @@ import { EMPLOYEE_PAGES, useIsAdmin } from "../lib/role";
 import type { Intent } from "../lib/api";
 import type { TabId } from "../App";
 import { beep, isStopWord, listenForWake, wakeSupported } from "../lib/wake";
+import { screenFor } from "../lib/screens";
+import { listenForKanakku } from "../lib/wakeword";
 
 type Pending = Extract<Plan, { kind: "confirm" }> & { parser: ParserName; liveId?: string };
 
 const HANDS_FREE_IDLE_MS = 20_000;
+const HANDS_FREE_KEY = "kp-hands-free";
+const SCREEN_NAMES: Record<string, string> = {
+  home: "Home", dashboard: "Dashboard", bolo: "Home", udhaar: "Credit", stock: "Products", order: "Orders",
+  hisaab: "Accounts", notes: "Notes", shabd: "Settings", board: "Planning board",
+};
 type Reply = Outcome & { parser?: ParserName; choices?: { label: string; intent: Intent }[] };
 
 interface Props {
@@ -31,12 +38,17 @@ interface Props {
   talkRequest: number; // goes up when a microphone button elsewhere is pressed
   visible: boolean; // this screen is the one being shown
   onWake: () => void;
+  onShow: (view: View) => void; // put what was asked for on the big screen (the planning board)
 }
 
 const validPhone = (value: string) => value.replace(/\D/g, "").length >= 10;
 
-export default function VoicePage({ version, onChanged, onOpen, talkRequest, visible, onWake }: Props) {
+export default function VoicePage({ version, onChanged, onOpen, talkRequest, visible, onWake, onShow }: Props) {
+  const shownThisTurn = useRef(false); // something was put on the screen: do not move to another page after it
   const [phone, setPhone] = useState("");
+  const [personName, setPersonName] = useState(""); // a new person's name, correctable on the card
+  const nameRef = useRef("");
+  nameRef.current = personName;
   // What is on the screen: the steps taken for the latest request, and whose records it concerns.
   const [trail, setTrail] = useState<string[]>([]);
   const [focus, setFocus] = useState<{ customer?: number; items: number[] }>({ items: [] });
@@ -80,7 +92,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
   /** planFor, plus what this person is allowed to do, and moving to another screen. */
   async function planned(heard: Intent): Promise<Plan> {
     const intent = aboutBill(heard, billRef.current.length > 0, awaitingAccount.current);
-    const refused = !isAdmin && (intent.type === "set_price" || intent.type === "set_stock" || intent.type === "daily_summary" || intent.type === "place_order" || (intent.type === "open_page" && !EMPLOYEE_PAGES.includes(intent.page ?? "")));
+    const refused = !isAdmin && (intent.type === "set_price" || intent.type === "set_stock" || intent.type === "daily_summary" || intent.type === "place_order" || intent.type === "give_discount" || intent.type === "pin" || intent.type === "show" || intent.type === "add_supplier" || (intent.type === "open_page" && !EMPLOYEE_PAGES.includes(intent.page ?? "")));
     if (refused) return { kind: "answer", text: t.notes.ownerOnly, speech: t.notes.ownerOnly };
     const ids = [intent.item_id, ...(intent.items ?? []).map((line) => line.item_id)].filter((id): id is number => Boolean(id));
     setFocus({ customer: intent.customer_id ?? undefined, items: ids });
@@ -95,11 +107,15 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     } else plan = await planFor(intent, t);
     if (plan.kind === "confirm") {
       setPhone(plan.phone ?? "");
+      setPersonName(plan.editName ?? "");
       note(t.stage.waiting);
       onWake(); // the card must be seen, whichever page is open
     } else if (plan.kind === "answer") note(t.stage.answered);
     // A moment to see and hear the reply before the screen changes.
-    if (plan.kind === "answer" && plan.page && plan.page !== "bolo") window.setTimeout(() => mounted.current && onOpen(plan.page as TabId), 900);
+    if (plan.kind === "answer" && plan.show) {
+      const view = plan.show;
+      window.setTimeout(() => mounted.current && onShow(view), 300);
+    } else if (plan.kind === "answer" && plan.page && plan.page !== "bolo") window.setTimeout(() => mounted.current && onOpen(plan.page as TabId), 900);
     return plan;
   }
 
@@ -147,12 +163,29 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
   const mounted = useRef(true);
   modeRef.current = mode;
 
-  // Off every time the screen is opened: a listening microphone is always the owner's own choice.
-  const [handsFree, setHandsFree] = useState(false);
+  // Remembered on this computer. It starts listening only after the owner has clicked or typed once on the page,
+  // because the browser will not play Gemini's voice before that.
+  const [handsFree, setHandsFree] = useState(() => localStorage.getItem(HANDS_FREE_KEY) !== "off");
+  const [activated, setActivated] = useState(() => Boolean((navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive));
+  useEffect(() => {
+    if (activated) return;
+    const now = () => setActivated(true);
+    window.addEventListener("pointerdown", now, { once: true });
+    window.addEventListener("keydown", now, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", now);
+      window.removeEventListener("keydown", now);
+    };
+  }, [activated]);
+  function chooseHandsFree(on: boolean) {
+    localStorage.setItem(HANDS_FREE_KEY, on ? "on" : "off");
+    setHandsFree(on);
+  }
   const wake = useRef<{ stop: () => void } | null>(null);
   const toggle = useRef(() => {});
   const heardTurn = useRef("");
   const [wakeHeard, setWakeHeard] = useState("");
+  // "Kanakku" taught in the owner's own voice; used instead of the browser's speech service when present.
 
   const { data: today, error: todayError } = useData(() => (isAdmin ? api.today() : Promise.resolve(undefined)), [version, isAdmin]);
   const { data: people } = useData(api.customers, [version]);
@@ -176,10 +209,21 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     setBusy(next);
   }
 
+  // Commands typed while the last one is still being worked out wait their turn, in order.
+  const queued = useRef<string[]>([]);
+  useEffect(() => {
+    if (!busy && queued.current.length) void handle(queued.current.shift()!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
+
   async function confirm(fromGemini = false): Promise<ToolResult> {
     const plan = pendingRef.current;
     if (!plan || busyRef.current) return { status: "failed", message: t.nothingToConfirm };
     if (plan.tapOnly && fromGemini) return { status: "failed", message: t.bill.tapOnly };
+    if (plan.editName !== undefined && !nameRef.current.trim()) {
+      setError(t.dup.nameAsk);
+      return { status: "failed", message: t.dup.nameAsk };
+    }
     if (plan.needPhone && !validPhone(phoneRef.current)) {
       setError(t.dup.sayNumber);
       return { status: "failed", message: t.dup.sayNumber };
@@ -189,7 +233,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     updateBusy(true);
     note(t.stage.saving);
     try {
-      const outcome = await plan.run(modeRef.current, phoneRef.current || undefined);
+      const outcome = await plan.run(modeRef.current, phoneRef.current || undefined, plan.editName !== undefined ? nameRef.current.trim() : undefined);
       history.current = []; // finished: the next command starts fresh
       if (plan.clearsBill) keepBill([]);
       note(t.stage.saved);
@@ -198,6 +242,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
       setReply({ ...outcome, parser: plan.parser });
       // May be blocked after a spoken "haan"; the WhatsApp button is always shown too.
       if (outcome.orders?.length === 1) window.open(outcome.orders[0].whatsapp_url, "_blank", "noopener");
+      if (outcome.link) window.open(outcome.link, "_blank", "noopener");
       say("ai", outcome.text);
       if (!fromGemini) conversation.current?.decided(`The owner tapped Confirm. ${outcome.speech}`);
       return { status: "saved", message: outcome.speech };
@@ -219,6 +264,18 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     setReply({ text: t.cancelled, speech: t.cancelled });
     say("ai", t.cancelled);
     conversation.current?.decided("The owner tapped Cancel. Nothing was saved.");
+  }
+
+  /** "Show me the notes": move to that screen, unless a bill or a confirm card needs Home. */
+  function showAsked(said: string) {
+    if (shownThisTurn.current) {
+      shownThisTurn.current = false;
+      return;
+    }
+    const page = screenFor(said);
+    if (!page || billRef.current.length || pendingRef.current) return;
+    if (!isAdmin && !EMPLOYEE_PAGES.includes(page)) return;
+    window.setTimeout(() => mounted.current && onOpen(page as TabId), 700);
   }
 
   // ---- speech-to-speech
@@ -253,14 +310,27 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
         heardTurn.current = who === "you" ? (fresh ? text : heardTurn.current + text) : heardTurn.current;
         hearing({ ...partialRef.current, [who]: partialRef.current[who] + text });
       },
+      onFinal: (who, text) => {
+        if (partialRef.current[who]) hearing({ ...partialRef.current, [who]: text });
+      },
       onTurnEnd: () => {
         newTurn.current = true;
         endTurn();
         if (handsFree && isStopWord(heardTurn.current)) stopConversation();
+        showAsked(heardTurn.current);
         heardTurn.current = "";
       },
+      onShow: (view) => {
+        shownThisTurn.current = true;
+        note(`${t.views.screen}: ${t.views.title[view.view] ?? view.view}`);
+        onShow(view);
+      },
       onLookup: (what, detail) => {
-        const step = { get_shop_data: t.stage.books, report: t.stage.report, get_news: t.stage.news, recall: t.stage.recall }[what];
+        const step = { get_shop_data: t.stage.books, report: t.stage.report, get_news: t.stage.news, recall: t.stage.recall, show_on_screen: t.views.showing }[what];
+        if (what === "show_on_screen") {
+          if (step) note(step);
+          return;
+        }
         if (step) note(detail ? `${step}: ${detail}` : step);
       },
       onProposal: async (id, intent) => {
@@ -278,7 +348,8 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
         const message = plan.kind === "answer" ? plan.speech : t.notUnderstood;
         if (plan.kind === "answer") setReply({ ...plan, parser: "llm" });
         if (intent.type === "bill") onWake(); // show the list
-        return { status: "not_possible", message };
+        if (plan.kind === "answer" && plan.page) return { status: "answer", message: `Done: the ${SCREEN_NAMES[plan.page] ?? plan.page} screen is open on the owner's screen now. Tell them briefly, and offer to explain it.` };
+        return { status: plan.kind === "answer" ? "answer" : "not_possible", message };
       },
       onConfirm: async (id) => {
         if (pendingRef.current?.liveId !== id) return { status: "failed", message: t.nothingToConfirm };
@@ -315,6 +386,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     note(t.stage.understanding);
     let plan: Plan;
     let parser: ParserName;
+    let figures = false; // a question about the shop's figures: the screen shows them too
     try {
       const open = billRef.current.length ? [{ said: "(a bill is open)", replied: `Open bill: ${billText(billRef.current, t)}`.slice(0, 800) }] : [];
       const intent = await api.parse(text, [...history.current.slice(open.length ? -2 : -3), ...open]);
@@ -330,6 +402,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
         return;
       }
       plan = await planned(intent);
+      figures = isAdmin && (intent.type === "question" || intent.type === "daily_summary");
     } catch (reason) {
       updateBusy(false);
       setError((reason as Error).message);
@@ -351,6 +424,12 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     const replied = plan.kind === "unknown" ? (plan.reply ?? "") : plan.text;
     history.current = [...history.current, { said: text, replied }].slice(-3);
     say("ai", plan.kind === "unknown" ? (plan.reply ?? t.notUnderstood) : plan.text);
+    if (figures) {
+      // "What were my sales last week?": answered here, and drawn on the screen if it is about figures.
+      void api.screen({ question: text }).then((shown) => {
+        if (mounted.current && shown.view) onShow(shown.view);
+      }, () => {});
+    } else if (plan.kind !== "confirm" && !(plan.kind === "answer" && plan.page)) showAsked(text);
     if (plan.kind === "unknown") {
       setUnknown(parser);
     } else if (plan.kind === "answer") {
@@ -382,14 +461,15 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (busyRef.current) return; // keep the words until the last command is done
-    void handle(typed);
+    if (busyRef.current) {
+      if (typed.trim()) queued.current.push(typed);
+    } else void handle(typed);
     setTyped("");
   }
 
   function describe(entry: Activity): string {
     if (entry.kind === "udhaar") return t.activityUdhaar(entry.customer ?? "");
-    if (entry.kind === "payment") return t.activityPaid(entry.customer ?? "", entry.mode === "upi" ? t.upi : t.cash);
+    if (entry.kind === "payment") return t.activityPaid(entry.customer ?? "", entry.mode === "upi" ? t.upi : entry.mode === "discount" ? t.discount.word : t.cash);
     if (!entry.item || entry.qty === null) return t.counterSale;
     return t.activitySold(`${num(entry.qty)} ${t.units[entry.unit ?? ""] ?? entry.unit} ${entry.item}`);
   }
@@ -408,25 +488,29 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
   }
   toggle.current = toggleMic;
 
-  // Wait for "Kanakku" whenever hands-free is on and nothing else is using the microphone.
+  // Wait for "Kanakku" whenever hands-free is on and nothing else is using the microphone. This shop's backend
+  // recognises the word in anyone's voice; without it, the browser's own speech service is tried.
+  const onServer = Boolean(health?.wake_word);
   useEffect(() => {
-    if (!handsFree || !canTalkLive || talking || busy) return;
-    const waiting = listenForWake(
-      lang,
-      () => {
-        beep();
-        onWake();
-        toggle.current();
-      },
-      (reason) => {
-        setHandsFree(false);
-        setError(reason === "audio-capture" ? t.voice.noMic : t.voice.notAllowed);
-      },
-      setWakeHeard,
-    );
+    if (!handsFree || !activated || !canTalkLive || talking || busy) return;
+    const woke = (rest = "") => {
+      beep();
+      onWake();
+      toggle.current();
+      if (rest) {
+        say("you", rest);
+        conversation.current?.said(rest);
+      }
+    };
+    const blocked = (reason: string) => {
+      chooseHandsFree(false);
+      setError(reason === "audio-capture" ? t.voice.noMic : t.voice.notAllowed);
+    };
+    setWakeHeard("");
+    const waiting = onServer ? listenForKanakku(woke, blocked, setWakeHeard) : listenForWake(lang, () => woke(), blocked, setWakeHeard);
     wake.current = waiting;
     return waiting.stop;
-  }, [handsFree, canTalkLive, talking, busy, lang, t]);
+  }, [handsFree, activated, canTalkLive, talking, busy, lang, t, onServer]);
 
   const answered = useRef(0);
   useEffect(() => {
@@ -485,7 +569,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
             <div className="flex h-full flex-col items-center justify-center gap-3 py-6 text-center">
               <p className="max-w-sm text-slate-600">{t.stage.idle}</p>
               <div className="flex flex-wrap justify-center gap-2">
-                {t.examples.map((example) => (
+                {(isAdmin ? t.examples : t.examples.slice(0, 3)).map((example) => (
                   <button key={example} type="button" onClick={() => void handle(example)} className="min-h-11 rounded-full border border-slate-300 bg-white px-4 py-2 font-semibold">{example}</button>
                 ))}
               </div>
@@ -510,6 +594,12 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
           <Card className="rise !border-2 !border-brand">
             <ParserBadge parser={pending.parser} />
             <p className="my-3 text-2xl font-bold leading-snug">{pending.text}</p>
+            {pending.editName !== undefined && (
+              <label className="mb-2 block">
+                <span className="mb-1 block text-sm font-semibold text-slate-700">{t.dup.nameAsk}</span>
+                <input value={personName} onChange={(e) => setPersonName(e.target.value)} maxLength={60} autoComplete="off" className="min-h-12 w-full rounded-xl border border-slate-300 px-3 text-lg outline-none focus:border-brand" />
+              </label>
+            )}
             {pending.needPhone && (
               <input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" maxLength={25} placeholder={t.dup.phoneAsk} aria-label={t.dup.phoneAsk} className="mb-3 min-h-12 w-full rounded-xl border border-slate-300 px-3 text-lg outline-none focus:border-brand" />
             )}
@@ -528,7 +618,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
               </div>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => void confirm()} disabled={pending.needPhone && !validPhone(phone)} className="disabled:opacity-50 flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand text-lg font-bold text-white">
+              <button onClick={() => void confirm()} disabled={(pending.needPhone && !validPhone(phone)) || (pending.editName !== undefined && !personName.trim())} className="disabled:opacity-50 flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand text-lg font-bold text-white">
                 <Check /> {t.confirm}
               </button>
               <button onClick={cancel} className="flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white text-lg font-bold">
@@ -553,6 +643,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
                 {choice.label}
               </button>
             ))}
+            {reply.link && <div className="mt-3"><WhatsAppLink href={reply.link}>{t.msg.open}</WhatsAppLink></div>}
             {reply.orders?.map((order) => (
               <div key={order.id} className="mt-3">
                 <WhatsAppLink href={order.whatsapp_url}>WhatsApp: {order.distributor_name}</WhatsAppLink>
@@ -566,7 +657,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
             <ParserBadge parser={unknown} />
             <p className="my-2 text-xl font-bold">{aiReply ?? t.notUnderstood}</p>
             <div className="flex flex-wrap gap-2">
-              {t.examples.map((example) => (
+              {(isAdmin ? t.examples : t.examples.slice(0, 3)).map((example) => (
                 <button
                   key={example}
                   onClick={() => {
@@ -657,19 +748,19 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
       </div>
     </div>
 
-    <div ref={drag.box} style={drag.style} className="pointer-events-none fixed bottom-20 right-3 z-30 flex items-end gap-2 lg:bottom-2 lg:left-14 lg:right-auto lg:w-32 lg:flex-col lg:items-center">
+    <div ref={drag.box} style={drag.style} className="pointer-events-none fixed bottom-20 right-3 z-30 flex items-end gap-2 lg:bottom-5 lg:right-6 lg:w-40 lg:flex-col lg:items-center">
       {(visible || talking) && (
         <div className={`rise pointer-events-auto max-w-[13rem] rounded-2xl border border-slate-200 bg-white p-2 text-center shadow-xl lg:max-w-none`}>
           <p data-testid="mic-state" aria-live="polite" className={`${talking || canTalkLive ? "" : "sr-only lg:not-sr-only"} text-xs font-semibold leading-snug`}>{micText}</p>
           {canTalkLive && <p className="hidden text-xs text-slate-600 lg:[@media(min-height:46rem)]:block">{t.spaceHint}</p>}
-          {canTalkLive && wakeSupported() && (
+          {canTalkLive && (wakeSupported() || typeof AudioWorkletNode !== "undefined") && (
             <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 text-sm font-semibold">
-              <input type="checkbox" role="switch" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} className="size-5 accent-brand" />
+              <input type="checkbox" role="switch" checked={handsFree} onChange={(e) => chooseHandsFree(e.target.checked)} className="size-5 accent-brand" />
               {t.handsFree}
             </label>
           )}
-          {handsFree && <p role="status" className="text-xs text-brand-dark">{t.handsFreeHint}</p>}
-          {handsFree && !talking && wakeHeard && <p data-testid="wake-heard" className="max-w-32 truncate text-xs text-slate-600">“{wakeHeard}”</p>}
+          {handsFree && <p role="status" className="text-xs text-brand-dark">{activated || talking ? t.handsFreeHint : t.clickToListen}</p>}
+          {handsFree && !talking && wakeHeard && <p data-testid="wake-heard" className="max-w-36 truncate text-xs text-slate-600">{`“${wakeHeard}”`}</p>}
         </div>
       )}
       <div className="pointer-events-auto relative shrink-0">

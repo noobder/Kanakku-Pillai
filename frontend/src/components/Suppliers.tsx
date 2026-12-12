@@ -7,16 +7,20 @@ import { useData } from "../lib/useData";
 
 const FIELD = "min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-brand";
 
-function SupplierForm({ supplier, onDone, onCancel }: { supplier?: Supplier; onDone: () => void; onCancel: () => void }) {
+function SupplierForm({ supplier, suppliers, onDone, onCancel }: { supplier?: Supplier; suppliers: Supplier[]; onDone: () => void; onCancel: () => void }) {
   const { t } = useI18n();
   const r = t.restock;
   const [values, setValues] = useState({ name: supplier?.name ?? "", phone: supplier?.phone ?? "", upi_id: supplier?.upi_id ?? "" });
   const [error, setError] = useState<string>();
+  const { data: items } = useData(api.items, []);
+  const own = new Set(supplier?.item_ids ?? []);
+  const [picked, setPicked] = useState<number[]>(supplier?.item_ids ?? []);
+  const from = (id: number) => suppliers.find((s) => s.id === id)?.name;
 
   async function save(event: FormEvent) {
     event.preventDefault();
     try {
-      await api.saveSupplier(values, supplier?.id);
+      await api.saveSupplier({ ...values, item_ids: picked }, supplier?.id);
       onDone();
     } catch (reason) {
       setError((reason as Error).message);
@@ -28,6 +32,20 @@ function SupplierForm({ supplier, onDone, onCancel }: { supplier?: Supplier; onD
       <input required maxLength={60} value={values.name} onChange={(e) => setValues({ ...values, name: e.target.value })} placeholder={r.salesName} aria-label={r.salesName} className={FIELD} />
       <input type="tel" maxLength={25} value={values.phone} onChange={(e) => setValues({ ...values, phone: e.target.value })} placeholder={r.salesPhone} aria-label={r.salesPhone} className={FIELD} />
       <input maxLength={80} value={values.upi_id} onChange={(e) => setValues({ ...values, upi_id: e.target.value })} placeholder={r.salesUpi} aria-label={r.salesUpi} autoCapitalize="none" className={FIELD} />
+      <fieldset>
+        <legend className="mb-1 text-sm font-semibold text-slate-700">{r.supplies}</legend>
+        {!items && <Loading />}
+        <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-xl border border-slate-200 p-1">
+          {items?.map((item) => (
+            <label key={item.id} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-2 hover:bg-slate-50">
+              <input type="checkbox" className="size-5 accent-brand" checked={picked.includes(item.id)} disabled={own.has(item.id)}
+                onChange={(e) => setPicked(e.target.checked ? [...picked, item.id] : picked.filter((id) => id !== item.id))} />
+              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              {!own.has(item.id) && from(item.distributor_id) && <span className="shrink-0 text-xs text-slate-500">{r.nowWith(from(item.distributor_id)!)}</span>}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <ErrorNote message={error} />
       <div className="grid grid-cols-2 gap-2">
         <button type="submit" className="min-h-12 rounded-xl bg-green-700 font-bold text-white">{t.products.save}</button>
@@ -57,13 +75,13 @@ export default function Suppliers({ version, onChanged }: { version: number; onC
         </button>
       </div>
       <p className="text-sm text-slate-600">{r.salesHint}</p>
-      {editing === "new" && <SupplierForm onDone={done} onCancel={() => setEditing(undefined)} />}
+      {editing === "new" && <SupplierForm suppliers={data ?? []} onDone={done} onCancel={() => setEditing(undefined)} />}
       <ErrorNote message={error} />
       {!data && !error && <Loading />}
       <div className="grid gap-2 md:grid-cols-3 lg:gap-3">
         {data?.map((s) =>
           editing !== "new" && editing?.id === s.id ? (
-            <SupplierForm key={s.id} supplier={s} onDone={done} onCancel={() => setEditing(undefined)} />
+            <SupplierForm key={s.id} supplier={s} suppliers={data ?? []} onDone={done} onCancel={() => setEditing(undefined)} />
           ) : (
             <Card key={s.id}>
               <div className="flex items-start justify-between gap-2">

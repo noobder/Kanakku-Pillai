@@ -17,8 +17,11 @@ from .backup import backup_daily
 from .db import create_tables, engine, get_session
 from .ledger import protect, unprotect
 from .i18n import get_lang, language_of, tr
+from .origins import app_origins
 from .parser import server_key
-from .routers import customers, items, orders, parse, shop_words, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
+from . import wake
+from .routers import wake as wake_router
+from .routers import board, shop, customers, items, orders, parse, shop_words, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
 from .seed import reset_data, seed_if_empty
 
 
@@ -38,6 +41,7 @@ async def lifespan(_: FastAPI):
     if os.getenv("SEED_DEMO", "").strip() == "1":
         with Session(engine) as session:
             seed_if_empty(session)
+    wake.warm_up()
     backups = asyncio.create_task(backup_daily())
     yield
     backups.cancel()
@@ -45,7 +49,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Kanakku Pillai API", lifespan=lifespan)
 
-APP_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+APP_ORIGINS = app_origins()  # set per shop with the APP_ORIGINS setting
 API_ORIGINS = ["http://localhost:8000", "http://127.0.0.1:8000"]  # "Try it out" on /docs
 
 
@@ -80,7 +84,7 @@ for module in (parse, customers, items, shop_words):
     app.include_router(module.router, dependencies=[Depends(current_user)])
 for module in (orders, export, summary, upi):  # money totals and the demo payment are the owner's
     app.include_router(module.router, dependencies=[Depends(admin_user)])
-for module in (auth, chat, dashboard, notes, products, purchases, live):  # these check access themselves
+for module in (auth, chat, dashboard, notes, products, purchases, live, board, shop, wake_router):  # these check access themselves
     app.include_router(module.router)
 
 
@@ -91,7 +95,7 @@ def reset_allowed() -> bool:
 
 @app.get("/health", tags=["admin"])
 def health():
-    return {"ok": True, "gemini_server_key": bool(server_key()), "reset_allowed": reset_allowed()}
+    return {"ok": True, "gemini_server_key": bool(server_key()), "reset_allowed": reset_allowed(), "wake_word": wake.available()}
 
 
 @app.post("/reset", tags=["admin"])

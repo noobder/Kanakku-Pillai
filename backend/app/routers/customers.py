@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session, select
 
-from ..auth import record
+from ..auth import current_user, record
 from ..db import get_session
 from ..i18n import get_lang, tr
-from ..models import Customer, Sale, Transaction
+from ..models import Customer, Sale, Transaction, User
 from ..parser.numbers import MULTIPLIERS, UNITS, is_number
 from ..parser.rule_parser import KEYWORDS
 from ..parser.text import normalize
@@ -22,13 +22,15 @@ class TransactionIn(BaseModel):
     customer_phone: str = Field(default="", max_length=25)
     type: Literal["udhaar", "payment"]
     amount: float = Field(ge=1, le=1_000_000, allow_inf_nan=False)
-    mode: Literal["cash", "upi"] = "cash"
+    mode: Literal["cash", "upi", "discount"] = "cash"  # a discount lowers what is owed; no money comes in
     note: str = ""
 
     @model_validator(mode="after")
     def needs_customer(self):
         if self.customer_id is None and not (self.customer_name or "").strip():
             raise ValueError("customer_id or customer_name is required")
+        if self.mode == "discount" and self.type != "payment":
+            raise ValueError("a discount is given against what is owed")
         return self
 
 
@@ -123,7 +125,8 @@ def add_transaction(session: Session, customer: Customer, kind: str, amount: flo
     txn = Transaction(customer_id=customer.id, type=kind, amount=amount, note=note,
                       mode=mode if kind == "payment" else None)
     session.add(txn)
-    record(session, "credit" if kind == "udhaar" else "payment", customer=customer.name, amount=amount)
+    action = "credit" if kind == "udhaar" else "discount" if mode == "discount" else "payment"
+    record(session, action, customer=customer.name, amount=amount)
     if kind == "udhaar":
         # Goods given on credit count as a sale in the daily cash/UPI/credit split.
         session.add(Sale(amount=amount, mode="credit", note=f"Udhaar: {customer.name}"))
@@ -133,7 +136,10 @@ def add_transaction(session: Session, customer: Customer, kind: str, amount: flo
 
 
 @router.post("/transactions", status_code=201)
-def create_transaction(body: TransactionIn, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
+def create_transaction(body: TransactionIn, session: Session = Depends(get_session), lang: str = Depends(get_lang),
+                       user: User = Depends(current_user)):
+    if body.mode == "discount" and user.role == "employee":
+        raise HTTPException(403, tr(lang, "discount_owner_only"))
     if body.customer_id is not None:
         customer = session.get(Customer, body.customer_id)
         if not customer:
@@ -152,5 +158,7 @@ def create_transaction(body: TransactionIn, session: Session = Depends(get_sessi
             session.flush()
     if body.type == "udhaar":
         khata_phone(session, customer, body.customer_phone, lang)
+    if body.mode == "discount" and body.amount > balance_of(session, customer.id) + 0.001:
+        raise HTTPException(400, tr(lang, "discount_too_big", name=customer.name, amount=f"₹{max(balance_of(session, customer.id), 0):g}"))
     txn = add_transaction(session, customer, body.type, body.amount, body.mode, body.note)
     return {"transaction": txn.model_dump(mode="json"), "customer": customer_out(session, customer)}

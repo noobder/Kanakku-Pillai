@@ -1,13 +1,15 @@
 // Turns a parsed intent into what the app should say and do.
 
-import { api, type Intent, type Item, type Order, type TodaySummary } from "./api";
+import { api, CHARTS, MONTH_VIEWS, VIEWS, type Intent, type Item, type Order, type Pin, type TodaySummary, type View, type ViewParams } from "./api";
 import { inr, num } from "./format";
+import { currentScreen } from "./screens";
 import type { Strings } from "./i18n";
 
 export interface Outcome {
   text: string;
   speech: string;
   orders?: Order[];
+  link?: string; // WhatsApp, ready to send, when it could not be sent by itself
 }
 
 export type Plan =
@@ -21,12 +23,17 @@ export type Plan =
       payMode?: "cash" | "upi"; // preselected
       tapOnly?: boolean; // money in hand: only the button saves, never a spoken word
       clearsBill?: boolean; // saving this settles the open bill
-      run: (mode: "cash" | "upi", phone?: string) => Promise<Outcome>;
+      editName?: string; // a new person: their name can be corrected on the card
+      run: (mode: "cash" | "upi", phone?: string, name?: string) => Promise<Outcome>;
     }
-  | ({ kind: "answer"; page?: string; choices?: { label: string; intent: Intent }[] } & Outcome)
+  | ({ kind: "answer"; page?: string; show?: View; choices?: { label: string; intent: Intent }[] } & Outcome)
   | { kind: "unknown"; reply?: string };
 
 const answer = (text: string, speech = text): Plan => ({ kind: "answer", text, speech });
+const CHART_VIEW: Record<string, string> = {
+  sales_trend: "sales_by_day", payment_split: "sales_by_month", top_products: "products", slow_products: "products",
+  top_credit: "customers", credit_flow: "credit_by_month",
+};
 
 const summaryValues = (s: TodaySummary, money: (n: number) => string) => ({
   total: money(s.total_sales),
@@ -58,14 +65,26 @@ const quantity = (t: Strings, qty: number, unit: string) => `${num(qty)} ${unitN
 const wrongUnit = (t: Strings, item: Item, unit: string) =>
   t.wrongUnit(item.name, unitName(t, item.unit), unitName(t, unit));
 
+/** A WhatsApp message written by the server from a fixed template: sent by itself, or opened ready to send. */
+async function tell(t: Strings, customerId: number, name: string, kind: "balance" | "discount" = "balance", amount = 0) {
+  try {
+    const result = await api.message(customerId, kind, amount);
+    if (result.sent) return { text: t.msg.sent(name) };
+    return { text: result.problem ? `${result.problem}. ${t.msg.ready(name)}` : t.msg.ready(name), link: result.whatsapp_url };
+  } catch (reason) {
+    return { text: (reason as Error).message };
+  }
+}
+
 export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
   const spoken = spokenIn(t);
   const confirmPlan = (
     question: (money: (n: number) => string) => string,
-    run: (mode: "cash" | "upi", phone?: string) => Promise<Outcome>,
+    run: (mode: "cash" | "upi", phone?: string, name?: string) => Promise<Outcome>,
     askMode = false,
     needPhone = false,
-  ): Plan => ({ kind: "confirm", text: question(inr), speech: question(spoken), askMode, needPhone, phone: intent.phone ?? "", run });
+    editName?: string,
+  ): Plan => ({ kind: "confirm", text: question(inr), speech: question(spoken), askMode, needPhone, phone: intent.phone ?? "", editName, run });
 
   // Two people with the same name: never guess, show their numbers and ask.
   if (intent.candidates?.length) {
@@ -75,7 +94,7 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
     return {
       kind: "answer",
       text,
-      speech: `${text} ${people.map(label).join("; ")}`,
+      speech: `${text} ${t.dup.lookScreen}`, // the numbers are shown, never read aloud
       choices: people.map((c) => ({ label: label(c), intent: { ...intent, customer: c.name, customer_id: c.id, candidates: [] } })),
     };
   }
@@ -109,8 +128,8 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
         const what = `${quantity(t, intent.qty!, intent.unit ?? item.unit)} ${item.name}`;
         return confirmPlan(
           (money) => `${customer_id ? "" : t.newKhata}${t.dup.askGoods(what, customer, money(total))}`,
-          async (_mode, phone) => {
-            const id = customer_id ?? (await api.addCustomer({ name: customer, phone: phone ?? "" })).id;
+          async (_mode, phone, edited) => {
+            const id = customer_id ?? (await api.addCustomer({ name: edited || customer, phone: phone ?? "" })).id;
             const result = await api.addSale({ item_id: item.id, qty: units, unit: item.unit, mode: "credit", customer_id: id, customer_phone: phone, amount: total });
             const now = (await api.customers()).find((c) => c.id === id)!;
             const left = `${quantity(t, result.item.qty, item.unit)} ${item.name}`;
@@ -118,6 +137,7 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
           },
           false,
           needPhone,
+          customer_id ? undefined : customer,
         );
       }
 
@@ -126,9 +146,9 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
           credit
             ? `${customer_id ? "" : t.newKhata}${t.askUdhaar(customer, money(amount!))}`
             : t.askPayment(customer, money(amount!)),
-        async (_mode, phone) => {
+        async (_mode, phone, edited) => {
           const result = await api.addTransaction({
-            ...(customer_id ? { customer_id } : { customer_name: customer }),
+            ...(customer_id ? { customer_id } : { customer_name: edited || customer }),
             customer_phone: phone,
             type: credit ? "udhaar" : "payment",
             amount: amount!,
@@ -138,6 +158,7 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
         },
         false,
         needPhone,
+        credit && !customer_id ? customer : undefined,
       );
     }
 
@@ -292,8 +313,104 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       );
     }
 
+    case "show": {
+      // The screen agent (backend, LangGraph) reads the owner's own words; the parser's guess is a hint.
+      const name = intent.chart ?? "";
+      const params: ViewParams = { customer: intent.customer ?? undefined, item: intent.item ?? undefined };
+      const period = intent.period ?? "";
+      if (/^\d{4}-\d{2}$/.test(period)) params.month = period;
+      else if (period.includes("/")) [params.from_date, params.to_date] = period.split("/");
+      let view: View;
+      try {
+        const shown = await api.screen({ question: intent.note ?? "", ...((VIEWS as readonly string[]).includes(name) ? { view: name } : {}), ...params });
+        if (!shown.view) return answer(t.views.problem[shown.problem] ?? (shown.problem || t.views.nothing));
+        view = shown.view;
+      } catch (reason) {
+        const message = (reason as Error).message;
+        return answer(t.views.problem[message] ?? message);
+      }
+      // Say only the headline figure: the rest is on the screen, and phone numbers are never spoken.
+      const first = view.stats.find((s) => s.money) ?? view.stats[0];
+      const figure = first ? ` ${t.views.label[first.key] ?? first.key}: ${first.money && typeof first.value === "number" ? inr(first.value) : first.value}.` : "";
+      const title = view.view === "custom" ? `${view.subject}.` : `${t.views.title[view.view] ?? view.view}${view.subject && !MONTH_VIEWS.includes(view.view) ? `, ${view.subject}` : ""}.`;
+      return { kind: "answer", text: `${title}${figure}`, speech: `${t.views.showing} ${title}${figure}`, page: "board", show: view };
+    }
+
     case "open_page":
       return intent.page ? { kind: "answer", text: t.notes.opening, speech: t.notes.opening, page: intent.page } : { kind: "unknown" };
+
+    case "give_discount": {
+      if (!intent.customer) return answer(t.whoseAccount);
+      if (!intent.customer_id) return answer(t.noKhata(intent.customer));
+      const amount = intent.amount;
+      if (!amount || amount <= 0) return answer(t.howMuch);
+      const customer = (await api.customers()).find((c) => c.id === intent.customer_id);
+      if (!customer) return answer(t.whoseAccount);
+      const owes = Math.max(customer.balance, 0);
+      if (amount > owes) return answer(t.discount.tooBig(customer.name, inr(owes)), t.discount.tooBig(customer.name, spoken(owes)));
+      const notify = Boolean(intent.notify);
+      return confirmPlan(
+        (money) => t.discount.ask(customer.name, money(amount), money(owes - amount)) + (notify ? t.discount.tell : ""),
+        async () => {
+          const { name, balance } = (await api.addTransaction({ customer_id: customer.id, type: "payment", mode: "discount", amount })).customer;
+          const told = notify ? await tell(t, customer.id, name, "discount", amount) : undefined;
+          const after = told ? ` ${told.text}` : "";
+          return { text: t.discount.done(name, inr(balance)) + after, speech: t.discount.done(name, spoken(balance)) + after, link: told?.link };
+        },
+      );
+    }
+
+    case "send_message": {
+      if (!intent.customer) return answer(t.whoseAccount);
+      if (!intent.customer_id) return answer(t.noKhata(intent.customer));
+      const id = intent.customer_id;
+      const name = intent.customer;
+      return confirmPlan(
+        () => t.msg.ask(name),
+        async () => {
+          const told = await tell(t, id, name);
+          return { text: told.text, speech: told.text, link: told.link };
+        },
+      );
+    }
+
+    case "pin": {
+      const chart = intent.chart ?? "";
+      const pins: Pin[] = [];
+      try {
+        if (chart === "screen") {
+          const shown = currentScreen();
+          if (!shown) return answer(t.views.nothingToPin);
+          pins.push(await api.addPin({ kind: "view", ref: shown.view, params: shown.params }));
+          const done = t.views.pinnedVoice;
+          return { kind: "answer", text: done, speech: done, page: "board" };
+        }
+        if ((CHARTS as readonly string[]).includes(chart)) {
+          // The board is one screen now: a ready chart is pinned as the view that shows the same thing.
+          const view = CHART_VIEW[chart];
+          const shown = await api.view(view);
+          pins.push(await api.addPin({ kind: "view", ref: view, params: {} }));
+          const done = t.board.pinnedVoice(t.board.charts[chart] ?? chart);
+          return { kind: "answer", text: done, speech: done, page: "board", show: shown };
+        } else if (chart === "news") {
+          const found = (await api.news(intent.note ?? "")).slice(0, 3);
+          if (!found.length) return answer(t.board.noNews);
+          for (const item of found) pins.push(await api.addPin({ kind: "news", text: item.headline, source: item.source }));
+        } else if (chart === "note") {
+          const notes = await api.notes();
+          const latest = notes.find((n) => !n.done) ?? notes[0];
+          if (!latest) return answer(t.notes.none);
+          pins.push(await api.addPin({ kind: "note", ref: String(latest.id) }));
+        } else if (chart === "text") {
+          if (!intent.note) return answer(t.notes.whatNote);
+          pins.push(await api.addPin({ kind: "text", text: intent.note }));
+        } else return { kind: "answer", text: t.board.intro, speech: t.board.intro, page: "board" };
+      } catch (reason) {
+        return answer((reason as Error).message);
+      }
+      const done = t.board.pinnedVoice(t.board.charts[chart] ?? chart);
+      return { kind: "answer", text: done, speech: done, page: "board" };
+    }
 
     case "question":
       return intent.reply ? answer(intent.reply) : { kind: "unknown" };
@@ -303,12 +420,31 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       if (!name) return answer(t.whoseAccount);
       return confirmPlan(
         () => `${t.askAddCustomer(name)} ${t.addCheck}`,
-        async (_mode, phone) => {
-          const customer = await api.addCustomer({ name, phone: phone ?? "" });
+        async (_mode, phone, edited) => {
+          const customer = await api.addCustomer({ name: edited || name, phone: phone ?? "" });
           return { text: t.customerAdded(customer.name), speech: t.customerAdded(customer.name) };
         },
         false,
         true,
+        name,
+      );
+    }
+
+    case "add_supplier": {
+      const name = intent.customer;
+      if (!name) return answer(t.restock.whoSales);
+      const goods = intent.items.filter((line) => line.item_id !== null);
+      const listed = goods.map((line) => line.item).join(", ");
+      const missing = intent.items.filter((line) => line.item_id === null).map((line) => line.item);
+      return confirmPlan(
+        () => t.restock.askSupplier(name, listed) + (missing.length ? t.notInList(missing.join(", ")) : ""),
+        async (_mode, phone, edited) => {
+          const saved = await api.saveSupplier({ name: edited || name, phone: phone ?? "", upi_id: "", item_ids: goods.map((line) => line.item_id as number) });
+          return { text: t.restock.supplierSaved(saved.name), speech: t.restock.supplierSaved(saved.name) };
+        },
+        false,
+        true,
+        name,
       );
     }
 

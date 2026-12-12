@@ -133,7 +133,7 @@ def test_setup_audio_and_transcripts(client, gemini):
         assert "Tamil" in instructions and "Ramesh Kumar" in instructions and "Pinku ki mummy" in instructions
         assert "919888800001" not in instructions and "2480" not in instructions  # no phones or balances up front
         names = [f["name"] for f in setup["tools"][0]["functionDeclarations"]]
-        assert names == ["shop_action", "confirm_action", "cancel_action", "report", "get_news", "recall", "get_shop_data"]
+        assert names == ["shop_action", "confirm_action", "cancel_action", "report", "get_news", "recall", "show_on_screen", "app_help", "get_shop_data"]
 
         socket.send_bytes(b"\x01\x00" * 800)
         audio = fake.got("realtimeInput")["audio"]
@@ -197,6 +197,24 @@ def test_a_yes_said_before_the_card_does_not_count(client, gemini, monkeypatch):
         propose(socket, fake)
         fake.call("confirm_action", "c9")
         assert fake.response()["status"] == "not_confirmed"
+
+
+def test_a_yes_heard_while_gemini_is_speaking_does_not_count(client, gemini, monkeypatch):
+    """Its own "...say yes to save" can come back through the microphone; after it stops, a real yes counts."""
+    monkeypatch.setattr("app.live.TRANSCRIPT_WAIT", 0.3)
+    fake = gemini()
+    with opened(client) as socket:
+        start(socket)
+        propose(socket, fake)
+        fake.send({"serverContent": {"outputTranscription": {"text": "Shall I save it? Say yes"}}})
+        fake.says("yes")  # the speaker's echo
+        next_json(socket, "transcript")
+        fake.call("confirm_action", "c9")
+        assert fake.response()["status"] == "not_confirmed"
+        fake.send({"serverContent": {"interrupted": True}})  # the owner talked over it
+        fake.says("yes")
+        fake.call("confirm_action", "c10")
+        assert next_json(socket, "confirm")["call"] == "c10"
 
 
 def test_tapping_the_button_clears_the_pending_action(client, gemini):
@@ -276,3 +294,28 @@ def test_a_conversation_needs_a_signed_in_user(client):
         with opened(client) as socket:
             socket.send_json({"type": "start", "key": KEY, "token": "wrong"})
             socket.receive_json()
+
+
+def test_screens_are_known_by_the_names_people_use():
+    from app.live import to_intent
+    from app.parser.base import ShopContext, page_id
+
+    assert [page_id(n) for n in ("products", "Orders page", "credit", "accounts", "settings", "dashboard", "garden")] == \
+        ["stock", "order", "udhaar", "hisaab", "shabd", "dashboard", None]
+    assert to_intent({"type": "open_page", "page": "products"}, ShopContext([], [], [])).page == "stock"
+
+
+def test_spoken_numbers_are_written_as_digits():
+    from app.spoken_numbers import with_digits
+
+    said = "மொத்தம் முப்பத்தைந்தாயிரத்து எழுநூற்று அறுபத்து மூன்று ரூபாய், கடன் பதினோராயிரத்து ஐநூற்று எண்பத்தேழு"
+    assert with_digits(said) == "மொத்தம் 35,763 ரூபாய், கடன் 11,587"
+    assert with_digits("पैंतीस हज़ार सात सौ तिरसठ रुपये") == "35,763 रुपये"
+    assert with_digits("one lakh twenty three thousand rupees") == "1,23,000 rupees"
+    assert with_digits("I can do it for one customer, tera naam") == "I can do it for one customer, tera naam"
+
+
+def test_the_owner_side_shop_data_has_alerts(session):
+    from app.snapshot import shop_snapshot
+
+    assert "dashboard_alerts" in shop_snapshot(session) and "dashboard_alerts" not in shop_snapshot(session, full=False)

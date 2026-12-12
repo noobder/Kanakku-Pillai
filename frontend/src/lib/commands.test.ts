@@ -91,7 +91,8 @@ describe("planFor", () => {
     ]);
     const plan = await planFor(intent({ type: "add_credit", customer: "Akash", amount: 50, candidates: [1, 2] }), en);
     expect(plan.kind === "answer" && plan.choices?.map((c) => c.intent.customer_id)).toEqual([1, 2]);
-    expect(plan.kind === "answer" && plan.speech).toContain("2222");
+    expect(plan.kind === "answer" && plan.choices?.[1].label).toContain("2222"); // shown on screen
+    expect(plan.kind === "answer" && plan.speech).not.toContain("2222"); // never read aloud
   });
 
   it("goods on credit lower the stock and ask a new customer's number", async () => {
@@ -121,5 +122,23 @@ describe("languages", () => {
     const summary = { total_sales: 100.4, cash: 60, upi: 40, credit: 0, udhaar_given: 0, payments_collected: 0, total_outstanding: 5, recent_activity: [] };
     expect(summarySpeech(summary, en)).toContain("100 rupees");
     expect(summarySpeech(summary, ta)).toContain("100 ரூபாய்");
+  });
+});
+
+import { screenFor } from "./screens";
+
+describe("asking to see something opens its screen", () => {
+  it.each([
+    ["show me the notes", "notes"],
+    ["I want to see the sales data", "hisaab"],
+    ["show the analysis", "board"],
+    ["can you open the products", "stock"],
+    ["मुझे उधार दिखाओ", "udhaar"],
+    ["விற்பனையைக் காட்டு", "hisaab"],
+  ])("%s -> %s", (said, page) => expect(screenFor(said)).toBe(page));
+
+  it("needs a word for seeing, so recording a sale does not jump away", () => {
+    expect(screenFor("sold 2 maggi")).toBeNull();
+    expect(screenFor("Ramesh took sugar on credit")).toBeNull();
   });
 });

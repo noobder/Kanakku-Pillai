@@ -1,13 +1,13 @@
 // One speech-to-speech conversation: microphone -> our backend -> Gemini, and Gemini's voice back.
 
-import { apiBaseUrl, type Intent } from "./api";
+import { apiBaseUrl, type Intent, type View } from "./api";
 import { token } from "./session";
 
 export type LiveState = "connecting" | "listening" | "speaking" | "ended";
 export type LiveProblem = "bad_key" | "quota" | "model" | "unavailable" | "ended" | "mic" | "idle";
 
 export interface ToolResult {
-  status: "needs_confirmation" | "saved" | "not_possible" | "failed";
+  status: "needs_confirmation" | "saved" | "answer" | "not_possible" | "failed";
   message: string;
 }
 
@@ -15,6 +15,8 @@ export interface LiveHandlers {
   onState: (state: LiveState) => void;
   onTranscript: (who: "you" | "ai", text: string) => void;
   onTurnEnd: () => void;
+  /** The whole turn again, with spoken numbers written as digits. */
+  onFinal?: (who: "you" | "ai", text: string) => void;
   /** Gemini wants to change something: show the confirm card. */
   onProposal: (id: string, intent: Intent) => Promise<ToolResult>;
   /** The owner said yes (checked by the backend): save it. */
@@ -22,6 +24,8 @@ export interface LiveHandlers {
   onCancel: (id: string) => void;
   /** Gemini is reading the books or the news to answer. */
   onLookup?: (what: string, detail: string) => void;
+  /** Gemini put something on the big screen: figures from the books, for the planning board. */
+  onShow?: (view: View) => void;
   onProblem: (problem: LiveProblem) => void;
   /** Practice call only: the salesperson stated a rate, or the call finished. */
   onRate?: (itemId: number, rate: number, note: string) => void;
@@ -32,11 +36,25 @@ export interface Conversation {
   stop: () => void;
   /** Tell Gemini the owner used a button instead of speaking. */
   decided: (message: string) => void;
+  /** Words already heard with the wake word ("Kanakku, add 50 to Ramesh"): sent as soon as Gemini is ready. */
+  said: (text: string) => void;
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const IDLE_MS = 90_000; // close a forgotten conversation instead of streaming for ever
 const ECHO_TAIL_MS = 600; // keep ignoring the mic briefly after Gemini stops
+// Interrupting: while Gemini speaks, the mic only hears its echo. Someone talking over it is clearly louder.
+const BARGE_MIN_DB = -33; // never quieter than this
+const BARGE_MARGIN_DB = 15; // above the echo
+const BARGE_CHUNKS = 4; // 400 ms of it, so a cough, a bang or a short word does not stop Gemini
+const ECHO_LEARN_CHUNKS = 4; // first 400 ms of each reply: only learn how loud the echo is
+
+const loudness = (chunk: ArrayBuffer) => {
+  const pcm = new Int16Array(chunk);
+  let power = 0;
+  for (const sample of pcm) power += (sample / 0x8000) ** 2;
+  return 10 * Math.log10(power / Math.max(1, pcm.length) + 1e-10);
+};
 
 export const liveSupported = () =>
   typeof WebSocket !== "undefined" && typeof AudioWorkletNode !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
@@ -58,8 +76,18 @@ export function startConversation(
   let idleTimer = 0;
   let connectTimer = 0;
   let speakingTimer = 0;
+  // Barge-in state
+  let echo = -60;
+  let echoChunks = 0;
+  let learned: number[] = [];
+  let loudRun = 0;
+  let held: ArrayBuffer[] = []; // the start of what the owner said over Gemini
+  let dropReply = false; // after an interruption: the rest of Gemini's old reply is not played
+  let dropTimer = 0;
 
   const send = (message: object) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(message));
+  let ready = false;
+  const early: string[] = []; // said before Gemini was ready
 
   function finish(problem?: LiveProblem) {
     if (over) return;
@@ -67,6 +95,7 @@ export function startConversation(
     window.clearTimeout(idleTimer);
     window.clearTimeout(connectTimer);
     window.clearTimeout(speakingTimer);
+    window.clearTimeout(dropTimer);
     stream?.getTracks().forEach((track) => track.stop()); // turns the mic light off
     silence();
     void capture?.close();
@@ -89,8 +118,49 @@ export function startConversation(
 
   const geminiTalking = () => Boolean(player) && player!.currentTime < queuedUntil + ECHO_TAIL_MS / 1000;
 
+  /** The owner spoke over Gemini: stop its voice now and let it hear them. */
+  function bargeIn() {
+    silence();
+    dropReply = true;
+    window.clearTimeout(dropTimer);
+    dropTimer = window.setTimeout(() => (dropReply = false), 4000);
+    window.clearTimeout(speakingTimer);
+    handlers.onState("listening");
+  }
+
+  /** Each 100 ms of microphone: sent, held back while Gemini speaks, or an interruption. */
+  function fromMic(chunk: ArrayBuffer) {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (!geminiTalking()) {
+      echoChunks = loudRun = 0;
+      learned = [];
+      held = [];
+      socket.send(chunk);
+      return;
+    }
+    const db = loudness(chunk);
+    held = [...held.slice(-3), chunk];
+    if (echoChunks++ < ECHO_LEARN_CHUNKS) {
+      // the middle value: the owner already talking as Gemini starts must not count as its echo
+      learned = [...learned, db].sort((a, b) => a - b);
+      echo = learned[Math.floor(learned.length / 2)];
+      return;
+    }
+    if (db > Math.max(BARGE_MIN_DB, echo + BARGE_MARGIN_DB)) loudRun++;
+    else {
+      loudRun = 0;
+      echo = db < echo ? echo * 0.8 + db * 0.2 : echo * 0.95 + db * 0.05;
+    }
+    if (loudRun >= BARGE_CHUNKS) {
+      bargeIn();
+      held.forEach((piece) => socket!.send(piece));
+      held = [];
+      loudRun = 0;
+    }
+  }
+
   function play(data: ArrayBuffer) {
-    if (!player) return;
+    if (!player || dropReply) return;
     const samples = new Int16Array(data);
     if (!samples.length) return;
     const buffer = player.createBuffer(1, samples.length, 24_000);
@@ -118,6 +188,8 @@ export function startConversation(
     const message = JSON.parse(event.data as string);
     switch (message.type) {
       case "ready":
+        ready = true;
+        for (const text of early.splice(0)) send({ type: "said", text });
         window.clearTimeout(connectTimer);
         handlers.onState("listening");
         stayAlive();
@@ -126,11 +198,16 @@ export function startConversation(
         handlers.onTranscript(message.who, message.text);
         stayAlive();
         break;
+      case "final":
+        handlers.onFinal?.(message.who, message.text);
+        break;
       case "turn_complete":
+        dropReply = false;
         handlers.onTurnEnd();
         break;
       case "interrupted":
         silence();
+        dropReply = false;
         break;
       case "proposal": {
         const result = await handlers.onProposal(message.id, message.intent).catch(failed);
@@ -142,6 +219,9 @@ export function startConversation(
         send({ type: "result", id: message.call, ...result });
         break;
       }
+      case "show":
+        handlers.onShow?.(message.data as View);
+        break;
       case "cancel":
         handlers.onCancel(message.id);
         break;
@@ -175,8 +255,8 @@ export function startConversation(
       await capture.audioWorklet.addModule("/pcm-worklet.js");
       const worklet = new AudioWorkletNode(capture, "pcm-capture");
       worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-        // Gemini's own voice must never reach the mic stream, or it could "say yes" to itself.
-        if (socket?.readyState === WebSocket.OPEN && !geminiTalking()) socket.send(event.data);
+        // Gemini's own voice must never reach Gemini as the owner's words; talking over it does.
+        fromMic(event.data);
       };
       capture.createMediaStreamSource(stream).connect(worklet);
       await Promise.all([capture.resume(), player.resume()]);
@@ -199,5 +279,6 @@ export function startConversation(
       finish();
     },
     decided: (message) => void send({ type: "decided", message }),
+    said: (text) => (ready ? void send({ type: "said", text }) : void early.push(text)),
   };
 }

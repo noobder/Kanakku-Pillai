@@ -51,7 +51,7 @@ test("rates, approve, confirm, pay by UPI, goods received", async ({ page }) => 
   expect(await stock(page, "Sugar")).toBeGreaterThan(before);
   await card(page).getByRole("button", { name: "I have paid" }).click();
   await expect(card(page)).toHaveCount(0);
-  await expect(page.getByText("Finished orders (1)", { exact: false })).toBeVisible();
+  await expect(page.getByText("Finished orders (3)", { exact: false })).toBeVisible(); // 2 paid in the demo shop, and this one
 });
 
 test("practice call fills in rates for the owner to check; nothing is saved by the AI", async ({ page }) => {

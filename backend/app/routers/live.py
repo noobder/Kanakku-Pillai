@@ -11,6 +11,7 @@ from .. import call, live
 from ..auth import user_for_token
 from ..db import engine
 from ..models import ChatMessage, Purchase
+from ..origins import app_origins
 from ..parser import server_key
 from ..snapshot import report, shop_snapshot
 from .parse import load_context
@@ -18,7 +19,7 @@ from .purchases import purchase_out
 
 router = APIRouter()
 
-ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
+ALLOWED_ORIGINS = set(app_origins())  # the shop's own address, from the APP_ORIGINS setting
 
 
 @router.websocket("/live")
@@ -68,6 +69,27 @@ async def conversation(socket: WebSocket):
         with Session(engine) as session:
             return report(session, start, end, args.get("customer") or None, args.get("item") or None)
 
+    def show(args: dict) -> dict:
+        """The screen agent (LangGraph) decides and builds what the screen shows."""
+        if not full:
+            return {"error": "Only the owner or an admin can see this."}
+        from ..agent import screen
+
+        hint = {k: str(args.get(k) or "")[:60] for k in ("view", "customer", "item", "worker", "month", "from_date", "to_date")}
+        with Session(engine) as session:
+            result = screen.run(session, str(args.get("request") or "")[:400], hint, key)
+        if result["action"] == "pin":
+            return {"error": "To keep what is on the screen, call shop_action pin with chart = screen."}
+        return result["view"] or {"error": f"That cannot be shown: {result['problem'] or 'it is not about the shop.'}"}
+
+    def remember(words: str) -> dict:
+        """Earlier conversations, searched by meaning (RAG) as well as by words."""
+        from ..agent.knowledge import recall
+
+        with Session(engine) as session:
+            found = recall(session, user_id, words, key, 8) if user_id else []
+        return {"found": found or said(30, words)}
+
     def said(limit: int, words: str = "") -> list[str]:
         """This person's own lines, oldest first."""
         with Session(engine) as session:
@@ -79,7 +101,7 @@ async def conversation(socket: WebSocket):
 
     if wanted is None:
         await live.run(socket, key, language, context, snapshot, report=totals,
-                       recall=lambda words: {"found": said(30, words)}, memory=lambda: "\n".join(said(40)), worker=not full)
+                       recall=remember, memory=lambda: "\n".join(said(40)), worker=not full, show=show)
     elif full:
         await practice_call(socket, key, language, wanted)
     try:

@@ -1,4 +1,4 @@
-import { AlertTriangle, BellRing, CheckCircle2, Mic, PackagePlus, Upload, UserPlus, IndianRupee, Wallet, Users, PackageMinus } from "lucide-react";
+import { AlertTriangle, BellRing, CheckCircle2, Mic, PackagePlus, Upload, UserPlus, IndianRupee, Wallet, Users, PackageMinus, Presentation } from "lucide-react";
 import type { ReactNode } from "react";
 import type { TabId } from "../App";
 import ExcelButton from "../components/ExcelButton";
@@ -90,11 +90,12 @@ export default function DashboardPage({ user, version, onOpen, onChanged }: Prop
         <Stat icon={<PackageMinus />} label={d.running} value={String(low)} hint={d.runningHint(data.products)} color="bg-amber-50 text-amber-800" onClick={() => onOpen("stock")} />
       </section>
 
-      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <Action icon={<Mic />} label={d.speak} onClick={() => onOpen("bolo")} />
         <Action icon={<PackagePlus />} label={d.addProduct} onClick={() => onOpen("stock", "add-product")} />
         <Action icon={<Upload />} label={d.upload} onClick={() => onOpen("stock", "upload")} />
         <Action icon={<UserPlus />} label={t.addCustomer} onClick={() => onOpen("udhaar", "add-customer")} />
+        <div className="col-span-2 sm:col-span-1"><Action icon={<Presentation />} label={t.board.title} onClick={() => onOpen("board")} /></div>
       </section>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start [&>*]:min-w-0">

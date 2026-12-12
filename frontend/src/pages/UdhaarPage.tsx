@@ -1,10 +1,10 @@
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { useState } from "react";
 import AddCustomer from "../components/AddCustomer";
 import ExcelButton from "../components/ExcelButton";
-import { Card, ErrorNote, Loading, SectionTitle, WhatsAppLink } from "../components/ui";
-import { api, type Customer } from "../lib/api";
-import { inr, when, whatsappUrl } from "../lib/format";
+import { Card, ErrorNote, Loading, SectionTitle } from "../components/ui";
+import { api, type Customer, type MessageResult } from "../lib/api";
+import { inr, when } from "../lib/format";
 import { languageInfo, useI18n } from "../lib/i18n";
 import { useData } from "../lib/useData";
 
@@ -15,6 +15,42 @@ function Balance({ value }: { value: number }) {
       {inr(Math.abs(value))}
       {value < 0 && <span className="ml-1 text-sm">{t.advanceWord}</span>}
     </span>
+  );
+}
+
+/** The server writes the message and sends it by itself if WhatsApp Business is set up; otherwise WhatsApp opens ready to send. */
+function SendMessage({ customer }: { customer: Customer }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<MessageResult>();
+  const [problem, setProblem] = useState<string>();
+  async function send() {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const done = await api.message(customer.id);
+      setResult(done);
+      if (!done.sent) window.open(done.whatsapp_url, "_blank", "noopener");
+    } catch (reason) {
+      setProblem((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <button type="button" onClick={() => void send()} disabled={busy}
+        className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-green-700 px-4 py-3 text-lg font-bold text-white transition active:scale-[0.98] active:bg-green-800 disabled:opacity-70">
+        <MessageCircle className="size-6 shrink-0" /> {busy ? t.msg.sending : t.sendReminder}
+      </button>
+      {result && (
+        <p role="status" className="pop-in rounded-xl bg-green-50 p-3 text-sm font-medium text-green-800">
+          {result.sent ? t.msg.sent(customer.name) : t.msg.ready(customer.name)}
+          {!result.sent && <> <a href={result.whatsapp_url} target="_blank" rel="noreferrer" className="font-bold underline">{t.msg.open}</a></>}
+        </p>
+      )}
+      <ErrorNote message={problem} />
+    </div>
   );
 }
 
@@ -33,11 +69,7 @@ function History({ customer, version, onBack }: { customer: Customer; version: n
         <p className="mb-3">
           {t.pending} <Balance value={customer.balance} />
         </p>
-        {customer.balance > 0 && (
-          <WhatsAppLink href={whatsappUrl(customer.phone, t.reminder(customer.name, inr(customer.balance)))}>
-            {t.sendReminder}
-          </WhatsAppLink>
-        )}
+        {customer.phone && <SendMessage customer={customer} />}
       </Card>
       <div className="mt-3">
         <ExcelButton customerId={customer.id} />
@@ -53,7 +85,7 @@ function History({ customer, version, onBack }: { customer: Customer; version: n
           <li key={txn.id} className="flex items-center justify-between gap-3 py-3">
             <div>
               <p className="font-semibold">
-                {txn.type === "udhaar" ? t.udhaar : t.paymentRow(txn.mode === "upi" ? t.upi : t.cash)}
+                {txn.type === "udhaar" ? t.udhaar : txn.mode === "discount" ? t.discount.word : t.paymentRow(txn.mode === "upi" ? t.upi : t.cash)}
               </p>
               <p className="text-sm text-slate-600">
                 {when(txn.created_at, languageInfo(lang).locale)}

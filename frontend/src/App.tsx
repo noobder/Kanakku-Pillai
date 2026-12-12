@@ -1,15 +1,17 @@
-import { BookOpenText, ChartColumn, House, LayoutDashboard, MessageSquareText, Package, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
+import { BookOpenText, ChartColumn, House, PanelLeftClose, PanelLeftOpen, Presentation, LayoutDashboard, MessageSquareText, Package, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import ThemeToggle from "./components/ThemeToggle";
 import UpiSimulator from "./components/UpiSimulator";
 import { ErrorNote, Loading } from "./components/ui";
-import { api, apiBaseUrl, onConnectionChange } from "./lib/api";
+import { api, apiBaseUrl, onConnectionChange, type View } from "./lib/api";
 import { onTokenChange, token } from "./lib/session";
 import { EMPLOYEE_PAGES, RoleContext } from "./lib/role";
 import NotesPage from "./pages/NotesPage";
 import { useData } from "./lib/useData";
 import AuthPage from "./pages/AuthPage";
 import DashboardPage from "./pages/DashboardPage";
+import BoardPage from "./pages/BoardPage";
+import { setCurrentScreen } from "./lib/screens";
 import { I18nContext, LANGUAGE_STORE, LANGUAGES, storedLanguage, STRINGS, type Lang } from "./lib/i18n";
 import { useGeminiProblem } from "./lib/geminiStatus";
 import HisaabPage from "./pages/HisaabPage";
@@ -28,6 +30,7 @@ const TABS = [
   { id: "stock", icon: Package },
   { id: "order", icon: Truck },
   { id: "hisaab", icon: ChartColumn },
+  { id: "board", icon: Presentation },
 ] as const;
 
 /** "shabd" is the settings screen, opened from the header. */
@@ -38,12 +41,29 @@ export default function App() {
   const [intent, setIntent] = useState<"add-product" | "upload" | "add-customer" | "talk">();
   // The assistant stays mounted behind other pages, so a conversation carries on while pages change.
   const [talkRequest, setTalkRequest] = useState(0);
+  // What the owner last asked to see, shown big on the planning board.
+  const [display, setShown] = useState<View>();
+  const setDisplay = useCallback((view?: View) => {
+    setCurrentScreen(view); // so "pin this" knows what is on the screen
+    setShown(view);
+  }, []);
+  const show = useCallback((view: View) => {
+    setDisplay(view);
+    setTab("board");
+  }, [setDisplay]);
   const open = useCallback((next: TabId, what?: "add-product" | "upload" | "add-customer" | "talk") => {
     if (what === "talk") setTalkRequest((n) => n + 1);
     setIntent(what);
     setTab(next === "bolo" ? "home" : next);
   }, []);
   const signedIn = Boolean(useSyncExternalStore(onTokenChange, token));
+  // The side menu can be folded to icons only; remembered on this computer.
+  const [slim, setSlim] = useState(() => localStorage.getItem("kp-menu") === "slim");
+  useEffect(() => {
+    document.documentElement.style.setProperty("--menu-w", slim ? "5rem" : "15rem");
+    localStorage.setItem("kp-menu", slim ? "slim" : "wide");
+    window.dispatchEvent(new Event("kp-menu")); // the assistant keeps clear of the menu
+  }, [slim]);
   const [online, setOnline] = useState(true);
   // Bumping this makes every visible page reload its data.
   const [version, setVersion] = useState(0);
@@ -93,7 +113,7 @@ export default function App() {
   return (
     <I18nContext.Provider value={{ lang, t }}>
     <RoleContext.Provider value={user?.role ?? "master"}>
-      <div className={`min-h-screen ${!user ? "pb-10 lg:pb-0" : tab === "home" ? "pb-44 lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-hidden lg:pb-0 lg:pl-60" : "pb-44 lg:pb-28 lg:pl-60"}`}>
+      <div className={`min-h-screen ${!user ? "pb-10 lg:pb-0" : tab === "home" || tab === "board" ? "pb-44 lg:relative lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-hidden lg:pb-0 lg:pl-[var(--menu-w)]" : "pb-44 lg:pb-28 lg:pl-[var(--menu-w)]"} lg:transition-[padding] lg:duration-300`}>
         <header className={`sticky top-0 z-20 border-b border-slate-200 bg-white/80 backdrop-blur-xl ${signedIn ? "" : "lg:absolute lg:right-0 lg:border-0 lg:bg-transparent lg:backdrop-blur-none"}`}>
           <div className="mx-auto flex max-w-md items-center gap-2 px-3 py-2.5 md:max-w-3xl lg:max-w-[1800px] lg:px-8">
             <button onClick={() => open("home")} aria-label={t.tabs.home} className="shrink-0 lg:hidden">
@@ -119,11 +139,11 @@ export default function App() {
             {user && <button
               data-tab="notes"
               onClick={() => open("notes")}
-              aria-label={t.notes.title}
               aria-current={tab === "notes" ? "page" : undefined}
               className={`relative flex size-11 shrink-0 items-center justify-center rounded-xl border ${tab === "notes" ? "border-brand bg-brand-soft text-brand-dark" : "border-slate-300 text-slate-700"}`}
             >
               <MessageSquareText className="size-5" />
+              <span className="sr-only">{t.notes.title}</span>
               {unread > 0 && <span data-testid="note-badge" className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-[0.65rem] font-bold leading-5 text-white">{unread}</span>}
             </button>}
             {user && <button
@@ -158,20 +178,21 @@ export default function App() {
           </div>
         )}
 
-        <main className={`mx-auto w-full max-w-md px-4 py-4 md:max-w-3xl lg:max-w-[1800px] lg:px-8 ${user && tab === "home" ? "lg:min-h-0 lg:flex-1 lg:py-4" : "lg:py-6"} ${signedIn ? "" : "lg:!max-w-none lg:!p-0"}`}>
+        <main className={`mx-auto w-full max-w-md px-4 py-4 md:max-w-3xl lg:max-w-[1800px] lg:px-8 ${user && (tab === "home" || tab === "board") ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:py-4" : "lg:py-6"} ${signedIn ? "" : "lg:!max-w-none lg:!p-0"}`}>
           {!signedIn && <AuthPage />}
           {signedIn && !user && (me.error ? <ErrorNote message={me.error} /> : <Loading />)}
           {user && (
             <>
-              <VoicePage key={lang} version={version} onChanged={refresh} onOpen={open} talkRequest={talkRequest} visible={tab === "home"} onWake={() => setTab("home")} />
+              <VoicePage key={lang} version={version} onChanged={refresh} onOpen={open} talkRequest={talkRequest} visible={tab === "home"} onWake={() => setTab("home")} onShow={show} />
               {tab !== "home" && (
-                <div key={tab} className="page">
+                <div key={tab} className={`page ${tab === "board" ? "lg:min-h-0 lg:flex-1" : ""}`}>
                   {tab === "dashboard" && !employee && <DashboardPage user={user} version={version} onOpen={open} onChanged={refresh} />}
                   {tab === "udhaar" && <UdhaarPage version={version} onChanged={refresh} adding={intent === "add-customer"} />}
-                  {tab === "stock" && <StockPage key={intent ?? ""} version={version} onChanged={refresh} open={intent === "add-product" || intent === "upload" ? intent : undefined} onVoice={() => open("bolo", "talk")} />}
+                  {tab === "stock" && <StockPage key={intent ?? ""} version={version} onChanged={refresh} open={intent === "add-product" || intent === "upload" ? intent : undefined} />}
                   {tab === "order" && <OrderPage version={version} onChanged={refresh} />}
                   {tab === "hisaab" && <HisaabPage version={version} />}
-                  {tab === "notes" && <NotesPage version={version} onChanged={refresh} onVoice={() => open("bolo", "talk")} />}
+                  {tab === "board" && !employee && <BoardPage version={version} display={display} onDisplay={setDisplay} />}
+                  {tab === "notes" && <NotesPage version={version} onChanged={refresh} />}
                   {tab === "shabd" && <WordsPage user={user} version={version} onChanged={refresh} />}
                 </div>
               )}
@@ -179,14 +200,18 @@ export default function App() {
           )}
         </main>
 
-        {user && !employee && tab !== "home" && tab !== "dashboard" && tab !== "shabd" && tab !== "stock" && tab !== "order" && <UpiSimulator onChanged={refresh} />}
+        {user && !employee && tab !== "home" && tab !== "dashboard" && tab !== "shabd" && tab !== "stock" && tab !== "order" && tab !== "board" && <UpiSimulator onChanged={refresh} />}
 
         {user && (
         /* One menu: a bottom bar on phones, a sidebar on wide screens. */
-        <nav className="menu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-60 lg:border-t-0 lg:border-r lg:bg-white">
-          <div className="hidden items-center gap-3 px-5 py-6 lg:flex">
-            <img src="/logo.svg" alt="" className="size-12 rounded-xl" />
-            <p className="text-lg font-extrabold leading-tight text-[#fff]">{APP_NAME}</p>
+        <nav className="menu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-[var(--menu-w)] lg:border-t-0 lg:border-r lg:bg-white lg:transition-[width] lg:duration-300">
+          <div className={`hidden items-center gap-3 py-6 lg:flex ${slim ? "flex-col px-2" : "px-5"}`}>
+            <img src="/logo.svg" alt="" className="size-12 shrink-0 rounded-xl" />
+            {!slim && <p className="min-w-0 flex-1 text-lg font-extrabold leading-tight text-[#fff]">{APP_NAME}</p>}
+            <button type="button" onClick={() => setSlim(!slim)} aria-expanded={!slim} aria-label={slim ? t.menuOpen : t.menuClose} title={slim ? t.menuOpen : t.menuClose}
+              className="flex size-10 shrink-0 items-center justify-center rounded-xl text-[#c7d2fe] transition hover:bg-white/10 hover:text-white">
+              {slim ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
+            </button>
           </div>
           <div className={`mx-auto grid max-w-md ${employee ? "grid-cols-3" : "grid-cols-6"} md:max-w-3xl lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3`}>
             {tabs.map(({ id, icon: Icon }) => (
@@ -194,17 +219,18 @@ export default function App() {
                 key={id}
                 data-tab={id}
                 onClick={() => open(id)}
+                title={slim ? t.tabs[id] : undefined}
                 aria-current={tab === id ? "page" : undefined}
-                className={`relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden text-[0.65rem] font-semibold lg:min-h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-3 lg:text-base ${
+                className={`relative ${id === "board" ? "hidden lg:flex" : "flex"} min-h-16 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden text-[0.65rem] font-semibold lg:min-h-12 lg:flex-row lg:gap-3 lg:rounded-xl lg:px-3 lg:text-base ${slim ? "lg:justify-center" : "lg:justify-start"} ${
                   tab === id ? "text-brand-dark lg:bg-brand lg:text-white" : "text-slate-600 lg:text-slate-600 lg:hover:bg-slate-100"
                 }`}
               >
                 <span className={`flex h-7 w-11 items-center justify-center rounded-full lg:h-6 lg:w-6 lg:bg-transparent ${tab === id ? "bg-brand-soft" : ""}`}>
                   <Icon className="size-5" />
                 </span>
-                {t.tabs[id]}
+                <span className={slim ? "lg:sr-only" : ""}>{t.tabs[id]}</span>
                 {id === "stock" && running > 0 && (
-                  <span data-testid="stock-badge" aria-label={t.dash.running} className="absolute right-1 top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[0.65rem] font-bold leading-5 text-white lg:static lg:ml-auto lg:text-xs">
+                  <span data-testid="stock-badge" aria-label={t.dash.running} className={`absolute right-1 top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[0.65rem] font-bold leading-5 text-white ${slim ? "" : "lg:static lg:ml-auto lg:text-xs"}`}>
                     {running}
                   </span>
                 )}

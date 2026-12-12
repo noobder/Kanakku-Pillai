@@ -49,6 +49,7 @@ class SupplierIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     phone: str = Field(default="", max_length=25)
     upi_id: str = Field(default="", max_length=80)
+    item_ids: list[int] = Field(default_factory=list, max_length=500)  # products they supply from now on
 
 
 class LineIn(BaseModel):
@@ -88,7 +89,17 @@ def clean_supplier(body: SupplierIn, lang: str) -> dict:
 
 def supplier_out(session: Session, supplier: Distributor) -> dict:
     items = session.exec(select(Item).where(Item.distributor_id == supplier.id, Item.active).order_by(Item.name)).all()
-    return {**supplier.model_dump(), "items": [i.name for i in items]}
+    return {**supplier.model_dump(), "items": [i.name for i in items], "item_ids": [i.id for i in items]}
+
+
+def take_over(session: Session, supplier: Distributor, item_ids: list[int], lang: str) -> None:
+    """These products are bought from this salesperson from now on."""
+    for item_id in set(item_ids):
+        item = session.get(Item, item_id)
+        if not item:
+            raise HTTPException(404, tr(lang, "item_not_found"))
+        item.distributor_id = supplier.id
+        session.add(item)
 
 
 @router.get("/suppliers")
@@ -103,6 +114,8 @@ def add_supplier(body: SupplierIn, session: Session = Depends(get_session), lang
         raise HTTPException(409, tr(lang, "name_taken"))
     supplier = Distributor(**values)
     session.add(supplier)
+    session.flush()
+    take_over(session, supplier, body.item_ids, lang)
     record(session, "supplier_saved", name=values["name"])
     session.commit()
     session.refresh(supplier)
@@ -117,6 +130,7 @@ def change_supplier(supplier_id: int, body: SupplierIn, session: Session = Depen
         raise HTTPException(404, tr(lang, "target_not_found"))
     for key, value in clean_supplier(body, lang).items():
         setattr(supplier, key, value)
+    take_over(session, supplier, body.item_ids, lang)
     session.add(supplier)
     record(session, "supplier_saved", name=supplier.name)
     session.commit()

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session, delete, select
 
-from .models import Customer, Distributor, Item, Note, ChatMessage, Order, Purchase, Sale, ShopWord, Transaction
+from .models import Customer, Distributor, Item, Note, ChatMessage, Order, Pin, Purchase, Sale, ShopSetting, ShopWord, Transaction
 
 DISTRIBUTORS = [
     ("Agarwal Traders", "919999900001"),
@@ -105,6 +105,15 @@ def seed_data(session: Session) -> None:
     session.add(Order(distributor_id=distributors[2].id, status="Sent", created_at=_at(now, 1, 0),
                       lines=[{"item_id": items["Amul Milk"].id, "name": "Amul Milk", "qty": 2, "unit": "case"}]))
 
+    # Stock bought from suppliers and received, at about 80% of the selling price: the month's expenses.
+    for days_ago, dist, lines, paid in ((9, 0, (("Maggi", 96), ("Parle-G", 48)), True), (5, 1, (("Rice", 50), ("Tata Salt", 24)), True),
+                                        (2, 1, (("Aashirvaad Atta", 10), ("Fortune Oil", 6)), False)):
+        when = _at(now, days_ago, 0)
+        session.add(Purchase(distributor_id=distributors[dist].id, status="received", pay_mode="upi" if paid else "later",
+                             paid=paid, created_at=when - timedelta(days=1), updated_at=when,
+                             lines=[{"item_id": items[n].id, "name": n, "qty": q, "unit": items[n].unit,
+                                     "rate": round(items[n].price * 0.8), "note": ""} for n, q in lines]))
+
     for word, target_type, target_name in SHOP_WORDS:
         target = customers[target_name] if target_type == "customer" else items[target_name]
         session.add(ShopWord(word=word, target_type=target_type, target_id=target.id))
@@ -118,7 +127,7 @@ def seed_if_empty(session: Session) -> None:
 
 
 def reset_data(session: Session) -> None:
-    for model in (ChatMessage, Note, Purchase, ShopWord, Order, Sale, Transaction, Item, Customer, Distributor):
+    for model in (Pin, ShopSetting, ChatMessage, Note, Purchase, ShopWord, Order, Sale, Transaction, Item, Customer, Distributor):
         session.exec(delete(model))
     session.commit()
     seed_data(session)

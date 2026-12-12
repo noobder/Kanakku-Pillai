@@ -4,6 +4,7 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import ExcelButton from "../components/ExcelButton";
 import Team from "../components/Team";
+import ShopDetails from "../components/ShopDetails";
 import { Card, ErrorNote, Loading, SectionTitle } from "../components/ui";
 import { api, type ShopWord, type User } from "../lib/api";
 import { setToken } from "../lib/session";
@@ -56,6 +57,7 @@ export default function WordsPage({ user, version, onChanged }: { user: User; ve
         <p className="text-lg font-bold">{t.theme.title}</p>
         <ThemeToggle className="flex" />
       </Card>
+      <ShopDetails user={user} version={version} />
       <div className="mb-4"><GeminiKey /></div>
       <Card className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>

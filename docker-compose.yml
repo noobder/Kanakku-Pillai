@@ -17,6 +17,8 @@ services:
       ALLOW_DEMO_RESET: ${ALLOW_DEMO_RESET:-0}
       # 1 fills an empty database with sample data at start-up (tests and demos).
       SEED_DEMO: ${SEED_DEMO:-0}
+      # The shop's own web address(es), comma separated, when it is not opened on this computer.
+      APP_ORIGINS: ${APP_ORIGINS:-}
     volumes:
       - dukaan-data:/data
     healthcheck:

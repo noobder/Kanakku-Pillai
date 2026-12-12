@@ -27,15 +27,16 @@ HEADINGS = {
     "en": {"customers": "Customers", "entries": "Entries", "name": "Name", "phone": "Phone", "udhaar": "Credit given",
            "paid": "Paid", "balance": "Balance", "last": "Last entry", "date": "Date", "type": "Type",
            "amount": "Amount", "mode": "Paid by", "note": "Note", "credit": "Credit", "payment": "Payment",
-           "total": "Total", "cash": "Cash", "upi": "UPI"},
+           "total": "Total", "cash": "Cash", "upi": "UPI", "discount": "Discount"},
     "hi": {"customers": "ग्राहक", "entries": "लेन-देन", "name": "नाम", "phone": "फ़ोन", "udhaar": "उधार दिया",
            "paid": "जमा", "balance": "बाकी", "last": "आख़िरी एंट्री", "date": "तारीख़", "type": "प्रकार",
            "amount": "रकम", "mode": "तरीका", "note": "टिप्पणी", "credit": "उधार", "payment": "भुगतान",
-           "total": "कुल", "cash": "नकद", "upi": "UPI"},
+           "total": "कुल", "cash": "नकद", "upi": "UPI", "discount": "छूट"},
     "ta": {"customers": "வாடிக்கையாளர்கள்", "entries": "பதிவுகள்", "name": "பெயர்", "phone": "தொலைபேசி",
            "udhaar": "கொடுத்த கடன்", "paid": "செலுத்தியது", "balance": "பாக்கி", "last": "கடைசிப் பதிவு",
            "date": "தேதி", "type": "வகை", "amount": "தொகை", "mode": "முறை", "note": "குறிப்பு", "credit": "கடன்",
-           "payment": "செலுத்தல்", "total": "மொத்தம்", "cash": "ரொக்கம்", "upi": "UPI"},
+           "payment": "செலுத்தல்", "total": "மொத்தம்", "cash": "ரொக்கம்", "upi": "UPI",
+           "discount": "தள்ளுபடி"},
 }
 
 

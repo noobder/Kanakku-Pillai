@@ -11,9 +11,14 @@ def item(client, name):
     return next(i for i in client.get("/items").json() if i["name"] == name)
 
 
+def open_orders(client):
+    """Orders still on their way: the demo shop's received ones are history."""
+    return [p for p in client.get("/purchases").json() if p["status"] != "received"]
+
+
 def drafts(client):
     client.post("/purchases/check-stock")
-    return client.get("/purchases").json()
+    return open_orders(client)
 
 
 def sugar_order(client):
@@ -40,9 +45,9 @@ def test_low_stock_makes_one_draft_per_salesperson_without_duplicates(client):
 
 def test_a_sale_that_runs_a_product_low_drafts_an_order_by_itself(client):
     rice = item(client, "Rice")
-    assert client.get("/purchases").json() == []
+    assert open_orders(client) == []
     client.post("/sales", json={"item_id": rice["id"], "qty": 100})
-    names = [l["name"] for p in client.get("/purchases").json() for l in p["lines"]]
+    names = [l["name"] for p in open_orders(client) for l in p["lines"]]
     assert names == ["Rice"]
 
 
@@ -72,7 +77,7 @@ def test_whole_flow_rates_approve_confirm_receive_pay(client):
     alerts = client.get("/dashboard").json()["alerts"]
     assert any(a["type"] == "supplier_due" and a["name"] == "Agarwal Traders" for a in alerts)
     assert patch(client, order, paid=True).json()["paid"] is True
-    assert not any(a["type"] == "supplier_due" for a in client.get("/dashboard").json()["alerts"])
+    assert not any(a["type"] == "supplier_due" and a["name"] == "Agarwal Traders" for a in client.get("/dashboard").json()["alerts"])
     assert client.get("/activity").json()[0]["action"] == "supplier_paid"
 
 

@@ -8,6 +8,7 @@ interface Recognition {
   interimResults: boolean;
   continuous: boolean;
   maxAlternatives: number;
+  processLocally?: boolean; // Chrome 139+: recognise on this computer, without Google's speech servers
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -15,14 +16,36 @@ interface Recognition {
   abort(): void;
 }
 
-function recognitionClass(): (new () => Recognition) | undefined {
-  const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+type LocalOptions = { langs: string[]; processLocally: boolean };
+interface RecognitionClass {
+  new (): Recognition;
+  available?: (options: LocalOptions) => Promise<string>;
+  install?: (options: LocalOptions) => Promise<boolean>;
+}
+
+let onDevice = false; // once Google's servers could not be reached and this computer can do it itself
+
+/** Chrome normally sends the sound to Google. If that fails, newer Chrome can listen on the device instead. */
+async function tryOnDevice(Recognizer: RecognitionClass, lang: string): Promise<boolean> {
+  try {
+    const options = { langs: [lang], processLocally: true };
+    const state = await Recognizer.available?.(options);
+    if (state === "available") return true;
+    if (state === "downloadable" || state === "downloading") return Boolean(await Recognizer.install?.(options));
+  } catch {
+    // not supported: stay with the network
+  }
+  return false;
+}
+
+function recognitionClass(): RecognitionClass | undefined {
+  const w = window as unknown as { SpeechRecognition?: RecognitionClass; webkitSpeechRecognition?: RecognitionClass };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
 export const wakeSupported = () => Boolean(recognitionClass());
 
-const WAKE = /\b(hello|hey|ok|okay) shop\b|\b[ck][au]n+[au]?[ck]+h?(u|oo|o|a)?\b|\bcan a (coup|ku)\b|(ஹலோ|ஹே) ?(ஷாப்|சாப்)|(हेलो|हैलो|हे) ?शॉप|[क](न|ण|न्न|ण्ण)(क्क|क)(ु|ू)|கணக்கு|கனக்கு|கண்ணக்கு|கணக்/i;
+const WAKE = /\b(hello|hey|ok|okay) shop\b|\b[ck][aou]n+[aeiou]?[ck]+h?(u|oo|o|a|y)?\b|\b(can|con|kun) ?a? ?(coup|ku|koo|cool|cook|q)\b|\bkanna ?(ku|kku)\b|(ஹலோ|ஹே) ?(ஷாப்|சாப்)|(हेलो|हैलो|हे) ?शॉप|[क](न|ण|न्न|ण्ण)(क्क|क)(ु|ू)|கணக்கு|கனக்கு|கண்ணக்கு|கணக்|கனக்|கண்ணக்|கன்னக்/i;
 
 const STOP = new Set([
   "stop", "stop kanakku", "bye", "bye kanakku", "nandri", "thank you kanakku",
@@ -63,6 +86,7 @@ export function listenForWake(lang: Lang, onWake: () => void, onBlocked: (reason
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 5; // an unusual word is often only the second or third guess
+    if (onDevice) rec.processLocally = true;
     rec.onresult = (event) => {
       if (stopped) return;
       const results = Array.from(event.results);
@@ -76,9 +100,16 @@ export function listenForWake(lang: Lang, onWake: () => void, onBlocked: (reason
       if (["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error)) {
         stop();
         onBlocked(event.error);
+      } else if (event.error === "network" && !onDevice) {
+        delay = 5000;
+        onHeard("(Chrome cannot reach Google's speech service: trying on this computer…)");
+        void tryOnDevice(Recognizer, rec.lang).then((local) => {
+          onDevice = local;
+          onHeard(local ? "(listening on this computer)" : "(wake word needs Chrome with internet; tap the bot instead)");
+          if (local) again(100);
+        });
       } else if (event.error === "network") {
         delay = 5000;
-        onHeard("(no internet for the wake word)");
       }
     };
     rec.onend = () => again(delay);

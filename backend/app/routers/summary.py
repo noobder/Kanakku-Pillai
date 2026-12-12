@@ -54,7 +54,8 @@ def today_summary(session: Session = Depends(get_session)):
         "upi": totals["upi"],
         "credit": totals["credit"],
         "udhaar_given": sum(t.amount for t in txns if t.type == "udhaar"),
-        "payments_collected": sum(t.amount for t in txns if t.type == "payment"),
+        "payments_collected": sum(t.amount for t in txns if t.type == "payment" and t.mode != "discount"),
+        "discounts_given": sum(t.amount for t in txns if t.mode == "discount"),
         "total_outstanding": outstanding,
         "recent_activity": activity[:10],
     }

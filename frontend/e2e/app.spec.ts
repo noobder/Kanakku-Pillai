@@ -162,10 +162,10 @@ test("shop words: add, use, reject command words, delete", async ({ page }) => {
   const meaning = page.getByLabel("Meaning");
   await word.fill("do");
   await meaning.selectOption({ label: "Gupta ji" });
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("command word");
   await word.fill("Chhotu ke papa");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Word saved");
   await openTab(page, "Bolo");
   await say(page, "Chhotu ke papa ka hisaab");
@@ -267,6 +267,6 @@ test("no console errors while visiting every tab", async ({ page }) => {
   }
   await openTab(page, "Udhaar");
   await page.getByRole("button", { name: /Sunita Verma/ }).click();
-  await expect(page.getByRole("link", { name: "Send reminder" })).toHaveAttribute("href", /wa\.me\/919888800002/);
+  await expect(page.getByRole("button", { name: "Send reminder" })).toBeVisible(); // board.spec checks the message itself
   expect(errors).toEqual([]);
 });

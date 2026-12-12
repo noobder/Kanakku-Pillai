@@ -162,3 +162,28 @@ class ChatMessage(SQLModel, table=True):
     who: str  # "you" | "ai"
     text: str
     created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+
+
+class ShopSetting(SQLModel, table=True):
+    """The shop's own details, such as the owner's number that customers can call back."""
+
+    __tablename__ = "shop_settings"
+
+    key: str = Field(primary_key=True)
+    value: str = ""
+
+
+class Pin(SQLModel, table=True):
+    """Something pinned on the planning board: a chart, a worker's note, a headline or a written card."""
+
+    __tablename__ = "pins"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str  # "chart" | "note" | "news" | "text"
+    ref: str = ""  # chart name or note id
+    body: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    x: float = 0  # percent of the board's width
+    y: float = 0  # pixels from the top
+    color: str = "yellow"
+    user_name: str = ""
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)

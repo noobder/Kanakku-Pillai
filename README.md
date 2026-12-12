@@ -124,6 +124,13 @@ cd backend
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why it cannot save on its own, and
 [docs/FINALS.md](docs/FINALS.md) for the demo runbook.
 
+### Hands-free: say "Kanakku"
+
+Turn on **Hands-free** next to the assistant and say "Kanakku" (or "Kanakku, show monthly sales" in one go). No
+teaching is needed: each short burst of speech is written down by a small speech recogniser (Whisper tiny, about
+75 MB) that runs inside this backend, offline, and is checked for the word. The audio is never stored, and long
+conversations are never sent. Set `WAKE_WORD=off` to turn it off; the browser's own recogniser is used instead.
+
 ## Voice
 
 Speech-to-text and spoken replies use the **browser's own voices**; no paid voice service.
@@ -292,3 +299,14 @@ Tips:
 - Stock cannot go below zero, and a unit the item is not sold in (kg of Maggi) is refused.
 
 The API refuses changes from other websites, but keep it on this computer: this is a local prototype, so do not expose the backend to the internet.
+
+## WhatsApp messages to customers
+
+Reminders and discount messages are written by the app from fixed templates (in English, Hindi or Tamil) and end
+with the owner's number from Settings → Shop and owner.
+
+- **Without setup**: WhatsApp opens with the message ready; tap Send.
+- **Sent by themselves**: create a WhatsApp Business account in Meta's developer console, then put `WHATSAPP_TOKEN`
+  and `WHATSAPP_PHONE_ID` in `backend/.env` and run `docker compose up -d`. WhatsApp only lets a business send free
+  text to someone who wrote to it in the last 24 hours; for everyone else, get a message template approved (body
+  with `{{1}}` = name and `{{2}}` = amount) and set `WHATSAPP_TEMPLATE`.

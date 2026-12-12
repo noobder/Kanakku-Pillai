@@ -13,6 +13,9 @@ os.environ["GEMINI_LIVE_MODEL"] = os.environ["GEMINI_VOICE"] = os.environ["GEMIN
 os.environ.pop("GEMINI_LIVE_URL", None)
 os.environ["ALLOW_DEMO_RESET"] = "1"
 os.environ["SEED_DEMO"] = "1"
+# The screen agent and RAG run on stand-in models in tests (app.agent.llm.use_models), never on Gemini,
+# and the wake word recogniser is not loaded.
+os.environ["AGENT_LLM"] = os.environ["RAG_EMBEDDINGS"] = os.environ["WAKE_WORD"] = "off"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402

@@ -6,6 +6,10 @@
   /* Dark theme. "white" is the card surface and the shades run dark to light,
      so every light-background / dark-text pair stays readable. */
   --color-brand: #fbbf24;
+  /* Chart series, checked for colour blindness against each card surface: cash, UPI, credit. */
+  --color-series-1: #338ced;
+  --color-series-2: #e76624;
+  --color-series-3: #00a888;
   --color-brand-dark: #fcd34d;
   --color-brand-soft: #3a2f1c;
   --color-white: #141b2f;
@@ -63,6 +67,11 @@ html {
 /* Light theme: the same names, the other way round. */
 html[data-theme="light"] {
   color-scheme: light;
+  --color-series-1: #257de0;
+  --color-series-2: #f47230;
+  --color-series-3: #00b894;
+  --cork: #efe6d2;
+  --cork-dot: rgb(120 90 40 / 0.14);
   --page: #f4f5fc;
   --brand-2: #7c3aed;
   --glow-1: rgb(99 102 241 / 0.13);
@@ -162,7 +171,7 @@ select {
 .hero { background: radial-gradient(ellipse at 50% 20%, rgb(251 191 36 / 0.12), transparent 65%), var(--color-white); }
 
 /* Motion: quick, soft, and never moving things the finger is already on. */
-:root { --ease: cubic-bezier(0.22, 1, 0.36, 1); }
+:root { --ease: cubic-bezier(0.22, 1, 0.36, 1); --menu-w: 15rem; }
 button, a, input, select, label { transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, box-shadow 0.2s, transform 0.2s var(--ease); }
 button:not(:disabled):active { transform: scale(0.97); }
 /* "backwards" so no transform stays behind: it would trap fixed elements inside the page. */
@@ -207,3 +216,59 @@ input:focus-visible, select:focus-visible { box-shadow: 0 0 0 3px var(--color-br
   [data-theme="light"] .menu button[aria-current="page"] { background: #fff; color: #3730a3; box-shadow: 0 10px 24px -14px #000; }
 }
 @media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
+
+/* Planning board: a cork board with cards pinned at a slight angle. */
+:root { --cork: #161e36; --cork-dot: rgb(255 255 255 / 0.06); }
+.board {
+  background-color: var(--cork);
+  background-image: radial-gradient(var(--cork-dot) 1.2px, transparent 1.4px);
+  background-size: 18px 18px;
+}
+.pin-card {
+  --tilt: 0deg;
+  position: absolute;
+  user-select: none;
+  transform: rotate(var(--tilt));
+  transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.12), 0 14px 28px -16px rgb(0 0 0 / 0.45);
+  animation: pin-drop 0.55s var(--ease) both;
+}
+.pin-card:hover { transform: rotate(0deg) translateY(-2px); }
+.pin-card.dragging { transform: rotate(0deg) scale(1.03); box-shadow: 0 26px 50px -18px rgb(0 0 0 / 0.55); z-index: 30; transition: none; cursor: grabbing; }
+.pin-card.leaving { animation: pin-leave 0.3s var(--ease) both; }
+.sticky-yellow { background: #fef3c7; color: #1f2937; }
+.sticky-pink { background: #fce7f3; color: #1f2937; }
+.sticky-blue { background: #dbeafe; color: #1f2937; }
+.sticky-green { background: #dcfce7; color: #1f2937; }
+.sticky-yellow *, .sticky-pink *, .sticky-blue *, .sticky-green * { color: inherit; }
+.pushpin {
+  position: absolute; left: 50%; top: -9px; width: 18px; height: 18px; margin-left: -9px; border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #fca5a5, #dc2626 55%, #7f1d1d);
+  box-shadow: 0 3px 4px rgb(0 0 0 / 0.35);
+}
+@keyframes pin-drop {
+  from { opacity: 0; transform: translateY(-36px) rotate(-6deg) scale(0.92); }
+  60% { opacity: 1; transform: translateY(3px) rotate(var(--tilt)) scale(1.01); }
+  to { opacity: 1; transform: rotate(var(--tilt)); }
+}
+@keyframes pin-leave { to { opacity: 0; transform: translateY(20px) rotate(4deg) scale(0.9); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
+.pop-in { animation: pop-in 0.35s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .pin-card, .pin-card.leaving, .pop-in { animation: none; transition: none; }
+}
+
+/* The big screen on the board: what was asked for slides down, its figures and rows follow one after another. */
+.stage-in { animation: stage-in 0.5s var(--ease) both; }
+.stat-in { animation: rise 0.45s var(--ease) both; }
+.row-in { animation: fade-in 0.4s ease both; }
+@keyframes stage-in {
+  from { opacity: 0; transform: translateY(-18px) scale(0.98); clip-path: inset(0 0 60% 0 round 1.5rem); }
+  to { opacity: 1; transform: none; clip-path: inset(0 0 0 0 round 1.5rem); }
+}
+.board-scroll { scrollbar-width: thin; }
+@media (prefers-reduced-motion: reduce) { .stage-in, .stat-in, .row-in { animation: none; } }
+/* The view leaving the screen fades back while the next one comes in. */
+.screen-out { animation: screen-out 0.45s var(--ease) both; }
+@keyframes screen-out { to { opacity: 0; transform: scale(0.97) translateY(10px); filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .screen-out { animation: none; opacity: 0; } }

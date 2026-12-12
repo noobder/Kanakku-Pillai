@@ -84,6 +84,21 @@ test("conversation: audio streams, captions show, a spoken yes saves once", asyn
   await expect(page.getByRole("button", { name: "Tap to start talking" })).toBeVisible();
 });
 
+test("asking for a screen opens it and tells Gemini it is open; numbers end up as digits", async ({ page }) => {
+  const server = await talk(page, await open(page));
+  send(server, { type: "transcript", who: "ai", text: "Sales are thirty five thousand rupees" });
+  send(server, { type: "final", who: "ai", text: "Sales are 35,000 rupees" });
+  await expect(page.getByTestId("ai-caption")).toContainText("35,000");
+  send(server, { type: "turn_complete" });
+
+  send(server, { type: "proposal", id: "p1", intent: { ...intent, type: "open_page", page: "stock", customer: null, customer_id: null, amount: null } });
+  await expect.poll(() => results(server).length).toBe(1);
+  expect(results(server)[0]).toMatchObject({ id: "p1", status: "answer" });
+  expect(String(results(server)[0].message)).toContain("Products screen is open");
+  await expect(page.getByRole("heading", { name: /^Products/ })).toBeVisible();
+
+});
+
 test("tapping Confirm during a conversation tells Gemini", async ({ page }) => {
   const server = await talk(page, await open(page));
   send(server, { type: "proposal", id: "c1", intent });
@@ -140,7 +155,8 @@ test("space bar starts the conversation, but not while typing", async ({ page })
   await expect(page.getByTestId("mic-state")).toContainText("Listening");
 });
 
-test("hands-free starts the conversation on the wake word", async ({ page }) => {
+test("without the backend's listener, hands-free falls back to the browser's speech service", async ({ page }) => {
+  await page.route("**/health", (route) => route.fulfill({ json: { ok: true, gemini_server_key: false, reset_allowed: true, wake_word: false } }));
   await page.addInitScript(() => {
     class FakeWake {
       onresult?: (e: unknown) => void;
@@ -154,12 +170,4 @@ test("hands-free starts the conversation on the wake word", async ({ page }) => 
   await open(page);
   await page.getByRole("switch", { name: "Hands-free" }).check();
   await expect(page.getByTestId("mic-state")).toContainText("Listening");
-});
-
-test("the Products microphone opens a Gemini conversation", async ({ page }) => {
-  const server = await open(page);
-  await page.locator('button[data-tab="stock"]').click();
-  await page.getByRole("button", { name: "Add by voice" }).click();
-  await expect(page.getByTestId("mic-state")).toContainText("Listening");
-  expect(server.messages.some((m) => m.type === "start")).toBe(true);
 });

@@ -16,12 +16,17 @@ IntentType = Literal[
     "place_order",
     "daily_summary",
     "add_customer",
+    "add_supplier",
     "leave_note",
     "open_page",
     "add_product",
     "add_stock",
     "set_stock",
     "set_price",
+    "give_discount",
+    "send_message",
+    "pin",
+    "show",
     "question",
     "confirm",
     "cancel",
@@ -29,7 +34,27 @@ IntentType = Literal[
 ]
 
 
-PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd"]
+PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd", "board"]
+# What can be pinned on the planning board: a chart, or news / note / text cards.
+CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"]
+PIN_KINDS = CHARTS + ["news", "note", "text", "screen"]  # screen: whatever is on the screen now
+# What can be shown on the big screen, from the books (see app/views.py).
+VIEWS = ["sales_by_month", "sales_by_day", "customers", "customer", "credit_by_month", "products", "product",
+         "notes", "orders", "workers", "worker", "income_expense"]
+# What the AI is offered, and what each means inside the app.
+PAGE_NAMES = {"home": "home", "dashboard": "dashboard", "credit": "udhaar", "customers": "udhaar",
+              "products": "stock", "stock": "stock", "orders": "order", "restock": "order", "suppliers": "order",
+              "accounts": "hisaab", "reports": "hisaab", "notes": "notes", "settings": "shabd", "speak": "home",
+              "board": "board", "planning": "board", "planning board": "board", "analysis": "board",
+              "notice board": "board", "analytics": "board", "sales": "hisaab"}
+
+
+def page_id(name) -> str | None:
+    """"products", "Products page" or "stock" -> "stock"; None if it is no screen of this app."""
+    if not isinstance(name, str):
+        return None
+    word = name.strip().lower().removesuffix(" page").removesuffix(" screen").strip()
+    return word if word in PAGES else PAGE_NAMES.get(word) or PAGE_NAMES.get(word.rstrip("s"))
 
 
 BILL_OPS = ["add", "remove", "set", "read", "done", "pay", "account", "clear"]
@@ -55,6 +80,9 @@ class Intent(BaseModel):
     phone: Optional[str] = None  # mobile number, or its last digits, as spoken
     bill_op: Optional[str] = None  # add, remove, set, read, done, pay, account, clear
     mode: Optional[str] = None  # cash or upi, for a bill being paid
+    notify: Optional[bool] = None  # give_discount: also tell the customer on WhatsApp
+    chart: Optional[str] = None  # pin: what to put on the board (PIN_KINDS); show: which view (VIEWS)
+    period: Optional[str] = None  # show: "YYYY-MM" for a month, or "YYYY-MM-DD/YYYY-MM-DD"
     candidates: list[int] = Field(default_factory=list)  # several customers fit the name
     items: list[OrderLine] = Field(default_factory=list)
     confidence: float = 0.0

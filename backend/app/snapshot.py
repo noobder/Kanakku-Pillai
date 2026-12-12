@@ -19,7 +19,8 @@ MAX_ENTRIES, MAX_SALES = 600, 300
 
 
 def _money() -> dict:
-    return {"sales": 0.0, "cash": 0.0, "upi": 0.0, "on_credit": 0.0, "credit_given": 0.0, "payments_received": 0.0}
+    return {"sales": 0.0, "cash": 0.0, "upi": 0.0, "on_credit": 0.0, "credit_given": 0.0, "payments_received": 0.0,
+            "discounts_given": 0.0}
 
 
 def _history(session: Session, items: dict[int, str]) -> dict:
@@ -36,7 +37,8 @@ def _history(session: Session, items: dict[int, str]) -> dict:
             products[items[s.item_id]]["qty"] += s.qty
             products[items[s.item_id]]["rupees"] += s.amount
     for t in entries:
-        days[t.created_at.date().isoformat()]["credit_given" if t.type == "udhaar" else "payments_received"] += t.amount
+        kind = "credit_given" if t.type == "udhaar" else "discounts_given" if t.mode == "discount" else "payments_received"
+        days[t.created_at.date().isoformat()][kind] += t.amount
     months: dict[str, dict] = defaultdict(_money)
     for day, figures in days.items():
         for key, value in figures.items():
@@ -130,6 +132,26 @@ def shop_snapshot(session: Session, full: bool = True) -> dict:
     if not full:  # a worker may look up one account or product, not the shop's money
         del data["total_owed_to_shop_rupees"], data["customers_owing_most"]
     if full:
+        from types import SimpleNamespace
+
+        from .routers.dashboard import alerts_for  # imported here: the dashboard imports these routers too
+
+        data["dashboard_alerts"] = alerts_for(session, SimpleNamespace(role="admin"))
+        from .routers.board import analysis  # imported here, like the dashboard
+
+        study = analysis(session)
+        study.pop("sales_trend")  # the daily totals are in the history already
+        data["analysis_last_30_days"] = study
+        cost: dict[int, float] = {}
+        for purchase in sorted(session.exec(select(Purchase)).all(), key=lambda p: p.created_at):
+            for line in purchase.lines:
+                if line.get("rate"):
+                    cost[line["item_id"]] = line["rate"]
+        names = {i.id: i.name for i in every}
+        for row in data["items"]:
+            item_id = next((i for i, n in names.items() if n == row["name"]), None)
+            if item_id in cost:
+                row["last_cost_rupees"] = cost[item_id]
         today = today_summary(session)
         today.pop("recent_activity")
         data["today_rupees"] = today

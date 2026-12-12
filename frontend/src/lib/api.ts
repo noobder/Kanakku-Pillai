@@ -9,7 +9,7 @@ const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").repla
 export type IntentType =
    | "bill"
   | "add_credit" | "record_payment" | "check_balance" | "record_sale" | "stock_check"
-  | "place_order" | "daily_summary" | "add_customer" | "question" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
+  | "place_order" | "daily_summary" | "add_customer" | "add_supplier" | "question" | "give_discount" | "send_message" | "pin" | "show" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
 
 export type ParserName = "llm" | "rules";
 
@@ -46,6 +46,9 @@ export interface Intent {
   phone?: string | null;
   bill_op?: "add" | "remove" | "set" | "read" | "done" | "pay" | "account" | "clear" | null;
   mode?: "cash" | "upi" | null;
+  notify?: boolean | null;
+  chart?: string | null;
+  period?: string | null; // show: "YYYY-MM" or "YYYY-MM-DD/YYYY-MM-DD"
   candidates?: number[];
   type: IntentType;
   customer: string | null;
@@ -73,7 +76,7 @@ export interface Transaction {
   customer_id: number;
   type: "udhaar" | "payment";
   amount: number;
-  mode: "cash" | "upi" | null;
+  mode: "cash" | "upi" | "discount" | null;
   note: string;
   created_at: string;
 }
@@ -115,7 +118,7 @@ export interface Activity {
   id: string;
   kind: "udhaar" | "payment" | "sale";
   customer: string | null;
-  mode: "cash" | "upi" | null;
+  mode: "cash" | "upi" | "discount" | null;
   item: string | null;
   qty: number | null;
   unit: string | null;
@@ -130,6 +133,7 @@ export interface TodaySummary {
   credit: number;
   udhaar_given: number;
   payments_collected: number;
+  discounts_given?: number;
   total_outstanding: number;
   recent_activity: Activity[];
 }
@@ -217,6 +221,7 @@ export interface Supplier {
   phone: string;
   upi_id: string;
   items: string[];
+  item_ids: number[];
 }
 
 export interface PurchaseLine { item_id: number; name: string; qty: number; unit: string; rate: number | null; note: string }
@@ -244,6 +249,53 @@ export interface PurchaseChange {
   paid?: boolean;
 }
 
+export interface Shop { shop_name: string; owner_name: string; owner_phone: string; whatsapp_auto: boolean }
+export interface MessageResult { sent: boolean; problem: string | null; text: string; whatsapp_url: string }
+export interface Headline { headline: string; source: string; published: string }
+export const CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"] as const;
+export type ChartName = (typeof CHARTS)[number];
+export interface Analysis {
+  days: number;
+  headline: { sales: number; per_day: number; best_day: DaySales | null; outstanding: number; customers_owing: number; credit_share: number; profit_estimate: number | null };
+  sales_trend: DaySales[];
+  payment_split: { cash: number; upi: number; credit: number };
+  top_products: { name: string; unit: string; qty: number; rupees: number; margin_rupees?: number }[];
+  slow_products: { name: string; unit: string; sold: number; stock: number; stock_value: number }[];
+  top_credit: { name: string; balance: number; days: number }[];
+  credit_flow: { month: string; given: number; received: number; discount: number }[];
+}
+export const VIEWS = ["sales_by_month", "sales_by_day", "customers", "customer", "credit_by_month", "products", "product", "notes", "orders", "workers", "worker", "income_expense"] as const;
+/** Views about one month: their subject is the month, shown as a date. */
+export const MONTH_VIEWS: readonly string[] = ["credit_by_month", "income_expense"];
+export type ViewName = (typeof VIEWS)[number] | "custom";
+export interface ViewParams { customer?: string; item?: string; worker?: string; month?: string; from_date?: string; to_date?: string; spec?: string }
+/** What the screen agent decided for the owner's words. */
+export interface ScreenAnswer { action: "show" | "custom" | "pin" | "none"; view: View | null; say: string; problem: string }
+export type ViewRow = Record<string, string | number | boolean | null>;
+/** Something the owner asked to see, worked out from the books by the backend. */
+export interface View {
+  view: ViewName;
+  params: ViewParams;
+  subject: string | null;
+  phone: string;
+  period: { from: string; to: string } | null;
+  stats: { key: string; value: string | number; money: boolean }[];
+  chart: { type: "bar" | "line"; x: string; series: string[]; stacked: boolean; rows?: number; data?: ViewRow[]; money?: boolean; name?: string } | null;
+  columns: { key: string; money?: boolean; private?: boolean }[];
+  rows: ViewRow[];
+}
+export interface Pin {
+  id: number;
+  kind: "chart" | "note" | "news" | "text" | "view";
+  ref: string;
+  body: { text?: string; author?: string; date?: string; source?: string; params?: ViewParams; subject?: string | null };
+  x: number;
+  y: number;
+  color: "yellow" | "pink" | "blue" | "green" | "white";
+  by: string;
+  created_at: string;
+}
+
 export class ApiError extends Error {
   readonly offline: boolean;
   constructor(message: string, offline = false) {
@@ -264,14 +316,15 @@ async function request<T>(path: string, method = "GET", body?: unknown, extra: R
   const lang = storedLanguage();
   const headers: Record<string, string> = { "Accept-Language": lang, ...extra };
   if (token()) headers.Authorization = `Bearer ${token()}`;
-  const form = body instanceof FormData;
+  const form = body instanceof FormData || body instanceof Blob; // sent as they are
+  if (body instanceof Blob) headers["Content-Type"] = "application/octet-stream";
   if (body !== undefined && !form) headers["Content-Type"] = "application/json";
   let response: Response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+      body: body === undefined ? undefined : form ? (body as BodyInit) : JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
   } catch {
@@ -311,7 +364,7 @@ export async function downloadFile(path: string): Promise<void> {
 
 export const api = {
   suppliers: () => request<Supplier[]>("/suppliers"),
-  saveSupplier: (body: { name: string; phone: string; upi_id: string }, id?: number) =>
+  saveSupplier: (body: { name: string; phone: string; upi_id: string; item_ids?: number[] }, id?: number) =>
     request<Supplier>(id ? `/suppliers/${id}` : "/suppliers", id ? "PATCH" : "POST", body),
   purchases: () => request<Purchase[]>("/purchases"),
   checkStock: () => request<{ added: number }>("/purchases/check-stock", "POST"),
@@ -354,7 +407,7 @@ export const api = {
     customer_phone?: string;
     type: "udhaar" | "payment";
     amount: number;
-    mode?: "cash" | "upi";
+    mode?: "cash" | "upi" | "discount";
   }) => request<{ customer: Customer }>("/transactions", "POST", body),
   items: () => request<Item[]>("/items"),
   addBill: (body: { lines: { item_id: number; qty: number; unit: string }[]; mode: "cash" | "upi" | "credit"; customer_id?: number; customer_name?: string; customer_phone?: string }) =>
@@ -374,5 +427,22 @@ export const api = {
     request<ShopWord>("/shop-words", "POST", body),
   deleteShopWord: (id: number) => request<void>(`/shop-words/${id}`, "DELETE"),
   reset: () => request<{ ok: boolean }>("/reset", "POST"),
-  health: () => request<{ reset_allowed: boolean; gemini_server_key: boolean }>("/health"),
+  shop: () => request<Shop>("/shop"),
+  saveShop: (body: Omit<Shop, "whatsapp_auto">) => request<Shop>("/shop", "PUT", body),
+  message: (customerId: number, kind: "balance" | "discount" = "balance", amount = 0) =>
+    request<MessageResult>(`/customers/${customerId}/message`, "POST", { kind, amount }),
+  analysis: () => request<Analysis>("/analysis"),
+  news: (topic = "") => request<Headline[]>(`/news?topic=${encodeURIComponent(topic)}`),
+  pins: () => request<Pin[]>("/pins"),
+  view: (name: string, params: ViewParams = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+    return request<View>(`/views/${encodeURIComponent(name)}${query ? `?${query}` : ""}`);
+  },
+  screen: (body: { question?: string } & ViewParams & { view?: string }) => request<ScreenAnswer>("/screen", "POST", body),
+  addPin: (body: { kind: Pin["kind"]; ref?: string; text?: string; source?: string; params?: ViewParams }) => request<Pin>("/pins", "POST", body),
+  movePin: (id: number, body: { x?: number; y?: number; color?: string }) => request<Pin>(`/pins/${id}`, "PATCH", body),
+  removePin: (id: number) => request<void>(`/pins/${id}`, "DELETE"),
+  health: () => request<{ reset_allowed: boolean; gemini_server_key: boolean; wake_word?: boolean }>("/health"),
+  /** A short burst of speech (16 kHz, 16-bit mono): was it "Kanakku"? `rest` is what was said after it. */
+  wake: (pcm: Int16Array) => request<{ woke: boolean; heard: string; rest: string }>("/wake", "POST", new Blob([pcm.buffer as ArrayBuffer])),
 };

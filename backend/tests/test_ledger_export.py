@@ -35,7 +35,9 @@ def test_there_is_no_way_to_edit_or_delete_through_the_api(client):
     changing = {(path, method) for path, methods in schema.items() for method in methods
                 if method in {"put", "patch", "delete"}}
     assert changing == {("/orders/{order_id}", "patch"), ("/shop-words/{word_id}", "delete"), ("/items/{item_id}", "patch"),
-                        ("/suppliers/{supplier_id}", "patch"), ("/purchases/{purchase_id}", "patch")}
+                        ("/suppliers/{supplier_id}", "patch"), ("/purchases/{purchase_id}", "patch"),
+                        # not the ledger: the board's cards and the shop's own details
+                        ("/pins/{pin_id}", "patch"), ("/pins/{pin_id}", "delete"), ("/shop", "put")}
 
 
 def test_reset_is_off_unless_enabled(client, monkeypatch):

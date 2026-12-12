@@ -6,7 +6,7 @@ A note may contain anything ("don't order sugar"), so it must be taken out first
 import re
 from typing import Optional
 
-from .base import Intent
+from .base import Intent, OrderLine
 
 _FLAGS = re.IGNORECASE
 
@@ -31,7 +31,10 @@ CUSTOMER = [re.compile(p, _FLAGS) for p in (
 PAGE_NAMES = {
     "home": "home", "dashboard": "dashboard", "डैशबोर्ड": "dashboard", "டாஷ்போர்டு": "dashboard", "speak": "bolo", "credit": "udhaar", "credit book": "udhaar", "customers": "udhaar",
     "products": "stock", "stock": "stock", "orders": "order", "restock": "order", "suppliers": "order",
-    "accounts": "hisaab", "notes": "notes", "settings": "shabd",
+    "accounts": "hisaab", "notes": "notes", "settings": "shabd", "product": "stock", "order": "order",
+    "products page": "stock", "orders page": "order", "dashboard page": "dashboard",
+    "board": "board", "planning board": "board", "notice board": "board", "analysis": "board", "planning": "board",
+    "sales": "hisaab", "sales data": "hisaab", "credit list": "udhaar", "my notes": "notes",
     "होम": "home", "उधार": "udhaar", "सामान": "stock", "ऑर्डर": "order", "हिसाब": "hisaab", "नोट": "notes",
     "முகப்பு": "home", "கடன்": "udhaar", "பொருட்கள்": "stock", "ஆர்டர்": "order", "கணக்கு": "hisaab",
     "குறிப்புகள்": "notes",
@@ -55,6 +58,53 @@ BILL = [(op, re.compile(p, _FLAGS)) for op, p in (
 )]
 
 
+_TELL = r"(?P<notify>,? (?:and|&) (?:send|tell|message|inform|whatsapp|notify)\b.*)?"
+DISCOUNT = [re.compile(p, _FLAGS) for p in (
+    rf"^(?:please )?give (?P<name>[^\d,]+?) (?:a )?(?:discount of )?(?:rs\.? ?|₹ ?)?(?P<amount>\d+(?:\.\d+)?)(?: rupees?| rs)? discount{_TELL}$",
+    rf"^(?:please )?give (?:a )?(?:rs\.? ?|₹ ?)?(?P<amount>\d+(?:\.\d+)?)(?: rupees?| rs)? discount (?:to|for) (?P<name>[^\d,]+?){_TELL}$",
+    rf"^(?:please )?give (?:a )?discount of (?:rs\.? ?|₹ ?)?(?P<amount>\d+(?:\.\d+)?)(?: rupees?| rs)? (?:to|for) (?P<name>[^\d,]+?){_TELL}$",
+)]
+MESSAGE = [re.compile(p, _FLAGS) for p in (
+    r"^(?:please )?send (?:a )?(?:payment )?(?:reminder|message|msg|whatsapp(?: message)?|whatsapp reminder) to (?P<name>[^\d]+?)$",
+    r"^(?:please )?(?:remind|message|whatsapp) (?P<name>[^\d]+?)(?: (?:on|by) whatsapp)?(?: about (?:his|her|their|the) (?:dues|balance|account|payment))?$",
+)]
+PIN = re.compile(r"^(?:please )?pin (?:the |a |my )?(?P<what>.+?)(?: (?:on|to) (?:the |my )?(?:planning |notice )?board)?$", _FLAGS)
+PIN_WORDS = [("this", "screen"), ("screen", "screen"), ("that", "screen"), ("it", "screen"),
+             ("slow", "slow_products"), ("top product", "top_products"), ("best", "top_products"),
+             ("product", "top_products"), ("payment", "payment_split"), ("cash", "payment_split"),
+             ("upi", "payment_split"), ("flow", "credit_flow"), ("month", "credit_flow"), ("owe", "top_credit"),
+             ("due", "top_credit"), ("credit", "top_credit"), ("news", "news"), ("note", "note"), ("sale", "sales_trend")]
+
+# Asking to see figures: they go on the big screen. Checked before OPEN, so "show sales" shows the sales.
+_SEE = r"^(?:please )?(?:(?:can you |could you )?(?:show|display|list|bring up|put up|pull up)(?: me)?|i want to see|let me see|give me|see)?\s*(?:the |my |all |all the )?"
+_ON_SCREEN = r"(?: (?:on|in) (?:the )?(?:screen|board|planning board))?$"
+SHOW = [(view, re.compile(_SEE + p + _ON_SCREEN, _FLAGS)) for view, p in (
+    ("sales_by_month", r"(?:monthly sales|sales (?:by|per|of each|for each|every) month|month ?wise sales|sales month ?wise|sales of (?:the |this )?year|yearly sales)"),
+    ("sales_by_day", r"(?:daily sales|sales (?:by|per|of each|for each|every) day|day ?wise sales|sales data|sales|sales (?:of|for) (?:the )?last (?:30|thirty) days|last (?:30|thirty) days(?:'s)? sales)"),
+    ("credit_by_month", r"(?:monthly credit|credit (?:of|for) this month|this month'?s credit|credit (?:by|per) month|month ?wise credit|monthly (?:list|details|udhaar))"),
+    ("customers", r"(?:customer list|list of (?:all )?customers|customers list|all customers|customers with (?:their )?balances?|everyone'?s balances?)"),
+    ("products", r"(?:product list|list of (?:all )?products|products list|all products)"),
+    ("workers", r"(?:workers|employees|staff|team|my team|my workers|my employees)(?: (?:list|details|activity|report|performance|data))?"),
+    ("income_expense", r"(?:(?:this month'?s |monthly )?(?:income (?:and|&|vs\.?|versus) expenses?|income expenses?|incomes? and expenditures?|expenses? and income|income statement|income and expense statement|profit and loss|profit (?:&|n) loss|p ?& ?l|p and l|profit|loss|expenses?|spending|kharcha|aay vyay|munafa|labh)(?: statement| report| account| sheet)?(?: (?:for|of) (?:this|the) month| this month)?)"),
+)]
+PERSON = [re.compile(_SEE + p + _ON_SCREEN, _FLAGS) for p in (
+    r"(?:full )?(?:details|account|khata|history|statement) (?:of|for|about) (?P<name>[^\d,]+?)",
+    r"(?P<name>[^\d,]+?)'s (?:full )?(?:details|account|khata|history|statement)",
+)]
+
+
+SUPPLIER = re.compile(
+    r"^(?:please )?add (?:a |the )?(?:new )?(?:sales ?person|sales ?man|salesman|supplier|distributor|dealer|agent|wholesaler)"
+    r"(?: named| called)? (?P<name>[^,\d]+?)"
+    r"(?:,? (?:phone |mobile |number |with number |with phone )?(?P<phone>\+?\d[\d\s-]{8,}\d))?"
+    r"(?:,? (?:for|who (?:sells|supplies|brings|gives)|supplies|supplying|selling|brings) (?P<items>.+))?$", _FLAGS)
+
+
+def _named(name: str) -> str:
+    name = re.sub(r"^(?:to|for) ", "", name.strip(), flags=re.I).removesuffix("'s").strip()
+    return name.title() if name.isascii() else name
+
+
 def phrase_intent(text: str) -> Optional[Intent]:
     said = " ".join(text.split()).strip(" .!?।")
     for op, pattern in BILL:
@@ -65,6 +115,24 @@ def phrase_intent(text: str) -> Optional[Intent]:
             return Intent(type="bill", bill_op=op, confidence=0.9, phone=groups.get("phone"),
                           mode=None if not mode else "cash" if mode.lower() == "cash" else "upi",
                           customer=(name.title() if name.isascii() else name) or None)
+    if found := SUPPLIER.match(said):
+        goods = [g.strip() for g in re.split(r",|\band\b|&", found["items"] or "") if g.strip()]
+        return Intent(type="add_supplier", customer=_named(found["name"]), confidence=0.9,
+                      phone=re.sub(r"[\s-]", "", found["phone"]) if found["phone"] else None,
+                      items=[OrderLine(item=g, qty=1) for g in goods])
+    for pattern in DISCOUNT:
+        if found := pattern.match(said):
+            return Intent(type="give_discount", customer=_named(found["name"]), amount=float(found["amount"]),
+                          notify=bool(found["notify"]), confidence=0.9)
+    for pattern in MESSAGE:
+        if found := pattern.match(said):
+            return Intent(type="send_message", customer=_named(found["name"]), confidence=0.9)
+    if found := PIN.match(said):
+        what = found["what"].lower()
+        chart = next((kind for word, kind in PIN_WORDS if re.search(r"\b" + re.escape(word), what)), None)
+        if chart:
+            topic = re.sub(r"\bnews\b|\babout\b|\bon\b", " ", what).strip() if chart == "news" else None
+            return Intent(type="pin", chart=chart, note=" ".join((topic or "").split()) or None, confidence=0.9)
     for pattern in NOTE:
         if found := pattern.match(said):
             return Intent(type="leave_note", note=found[1].strip()[:500], confidence=0.95)
@@ -75,6 +143,15 @@ def phrase_intent(text: str) -> Optional[Intent]:
                 name, phone = name[:number.start()].strip(), re.sub(r"[\s-]", "", number[1])
             if name and len(name) <= 60 and not any(c.isdigit() for c in name):
                 return Intent(type="add_customer", customer=name.title() if name.isascii() else name, phone=phone, confidence=0.9)
+    for view, pattern in SHOW:
+        if pattern.match(said):
+            return Intent(type="show", chart=view, confidence=0.9)
+    for pattern in PERSON:
+        if found := pattern.match(said):
+            name = _named(found["name"])
+            # A name is one to three words: "add 500 to Ramesh's account" is credit, not a request to see it.
+            if len(name.split()) <= 3 and name.split()[0].lower() not in ("my", "the", "shop", "today", "sales", "add", "give", "put", "write", "record", "credit"):
+                return Intent(type="show", chart="customer", customer=name, confidence=0.9)
     for pattern in OPEN:
         if found := pattern.match(said):
             return Intent(type="open_page", page=PAGE_NAMES[found[1].lower()], confidence=0.95)

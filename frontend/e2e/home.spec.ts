@@ -124,7 +124,33 @@ test("home fits one screen on a laptop, and the bot can be dragged", async ({ pa
   await page.mouse.move(600, 300, { steps: 5 });
   await page.mouse.up();
   const after = (await bot.boundingBox())!;
-  expect(after.x).toBeGreaterThan(before.x + 200);
+  expect(Math.abs(after.x - before.x)).toBeGreaterThan(200);
   await page.reload();
   expect(Math.abs((await bot.boundingBox())!.x - after.x)).toBeLessThan(5);
+});
+
+test("the side menu folds to icons, and the assistant never sits on it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/");
+  const menu = page.locator("nav.menu");
+  const bot = page.getByRole("button", { name: "Tap to start talking" });
+  const clear = async () => (await bot.boundingBox())!.x > (await menu.boundingBox())!.width;
+  expect(await clear()).toBe(true);
+
+  // Even dragged hard to the left, it stops at the menu's edge.
+  const from = (await bot.boundingBox())!;
+  await page.mouse.move(from.x + 40, from.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(5, 300, { steps: 6 });
+  await page.mouse.up();
+  expect(await clear()).toBe(true);
+
+  await page.getByRole("button", { name: "Fold the menu" }).click();
+  await expect.poll(async () => (await menu.boundingBox())!.width).toBeLessThan(100);
+  await expect(page.locator('button[data-tab="dashboard"]')).toHaveAccessibleName("Dashboard");
+  await page.reload();
+  await expect.poll(async () => (await menu.boundingBox())!.width).toBeLessThan(100);
+  await page.getByRole("button", { name: "Open the menu" }).click();
+  await expect.poll(async () => (await menu.boundingBox())!.width).toBeGreaterThan(200);
+  expect(await clear()).toBe(true);
 });

@@ -99,8 +99,9 @@ export async function planBill(intent: Intent, bill: BillLine[], t: Strings): Pr
     bill,
     plan: {
       kind: "confirm", clearsBill: true, text: text(inr), speech: text(spoken), askMode: false, needPhone: !known?.phone, phone: intent.phone ?? "",
-      run: async (_mode, phone) => {
-        const saved = await api.addBill({ lines, mode: "credit", customer_phone: phone, ...(known ? { customer_id: known.id } : { customer_name: name }) });
+      editName: known ? undefined : name,
+      run: async (_mode, phone, edited) => {
+        const saved = await api.addBill({ lines, mode: "credit", customer_phone: phone, ...(known ? { customer_id: known.id } : { customer_name: edited || name }) });
         const now = (await api.customers()).find((c) => c.id === saved.customer_id)!;
         return { text: `${t.bill.paid} ${t.doneBalance(now.name, inr(now.balance))}`, speech: t.doneBalance(now.name, spoken(now.balance)) };
       },
