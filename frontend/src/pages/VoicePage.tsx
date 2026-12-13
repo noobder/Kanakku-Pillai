@@ -47,6 +47,9 @@ interface Props {
 
 const validPhone = (value: string) => value.replace(/\D/g, "").length >= 10;
 
+const modeIn = (text: string): "cash" | "upi" | undefined =>
+  /\b(upi|gpay|google pay|phonepe|paytm)\b|यूपीआई|யுபிஐ/i.test(text) ? "upi" : /\b(cash|nakad|naqad|rokkam)\b|नकद|கேஷ்|ரொக்கம்/i.test(text) ? "cash" : undefined;
+
 export default function VoicePage({ version, onChanged, onOpen, talkRequest, visible, onWake, onShow }: Props) {
   const shownThisTurn = useRef(false); // something was put on the screen: do not move to another page after it
   const [phone, setPhone] = useState("");
@@ -223,6 +226,12 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
+  // "yes, UPI" / "cash": how it was paid, said with the yes
+  function pickMode(next: "cash" | "upi") {
+    modeRef.current = next;
+    setMode(next);
+  }
+
   async function confirm(fromGemini = false): Promise<ToolResult> {
     const plan = pendingRef.current;
     if (!plan || busyRef.current) return { status: "failed", message: t.nothingToConfirm };
@@ -362,8 +371,9 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
         if (plan.kind === "answer" && plan.page) return { status: "answer", message: `Done: the ${SCREEN_NAMES[plan.page] ?? plan.page} screen is open on the owner's screen now. Tell them briefly, and offer to explain it.` };
         return { status: plan.kind === "answer" ? "answer" : "not_possible", message };
       },
-      onConfirm: async (id) => {
+      onConfirm: async (id, said) => {
         if (pendingRef.current?.liveId !== id) return { status: "failed", message: t.nothingToConfirm };
+        if (said && pendingRef.current.askMode) pickMode(said);
         return confirm(true);
       },
       onCorrect: async (card, fields) => {
@@ -419,7 +429,9 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     setError(undefined);
 
     if (pendingRef.current) {
-      const decision = yesNo(text);
+      const named = pendingRef.current.askMode ? modeIn(text) : undefined;
+      if (named) pickMode(named);
+      const decision = yesNo(text) ?? (named ? "confirm" : undefined);
       if (decision === "confirm" && pendingRef.current.tapOnly) return void say("ai", t.bill.tapOnly);
       if (decision) return void (decision === "confirm" ? await confirm() : cancel());
     }

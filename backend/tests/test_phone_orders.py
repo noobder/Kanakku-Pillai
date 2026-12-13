@@ -184,3 +184,32 @@ def test_payments_and_credit_at_the_counter_send_a_receipt(client, inbox):
     count = len(inbox)
     client.post("/transactions", json={"customer_id": shopper.customer_id, "type": "payment", "amount": 50})
     assert len(inbox) == count
+
+
+def test_the_phones_voice_goes_to_gemini_which_hears_and_fills_the_cart(client, inbox, monkeypatch):
+    import base64
+    import json as jsonlib
+
+    from app.parser.gemini_parser import GeminiParser
+    from app.routers import portal
+
+    shopper = sign_in(inbox)
+    audio = base64.b64encode(b"RIFF" + b"\0" * 400).decode()
+    assert shopper.post("/portal/assistant/voice", json={"audio": audio}).status_code == 400  # no AI key: type instead
+
+    asked = []
+
+    def fake_ask(self, system, said, schema=None, search=False):
+        asked.append((system, said, schema))
+        return jsonlib.dumps({"heard": "do maggi aur aadha kilo chini", "reply": "Added 2 Maggi and half a kilo of sugar.",
+                              "cart": [{"item": "Maggi", "qty": 2}, {"item": "Sugar", "qty": 0.5}], "checkout": False})
+
+    monkeypatch.setattr(portal, "server_key", lambda: "k" * 39)
+    monkeypatch.setattr(GeminiParser, "_ask", fake_ask)
+    said = shopper.post("/portal/assistant/voice", json={"audio": audio}).json()
+    assert said["heard"] == "do maggi aur aadha kilo chini" and said["by"] == "ai"
+    assert {(l["name"], l["qty"]) for l in said["cart"]} == {("Maggi", 2), ("Sugar", 0.5)}
+    system, parts, schema = asked[0]
+    assert parts[1] == {"type": "audio", "data": audio, "mime_type": "audio/wav"} and "heard" in schema["required"]
+    assert "chini" in system  # everyday shop words are explained to the model
+    assert shopper.post("/portal/assistant/voice", json={"audio": "not base64!" * 20}).status_code == 400

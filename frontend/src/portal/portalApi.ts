@@ -22,7 +22,7 @@ export type PayMode = "cash" | "upi" | "credit";
 export interface ShopInfo { shop_name: string; ai: boolean; code_by: string; sms_by: string; upi_here: boolean; order_url: string }
 export interface AccountEntry { id: number; type: "udhaar" | "payment"; amount: number; mode: string | null; note: string; lines: CartLine[]; created_at: string }
 export interface Account { name: string; phone: string; balance: number; entries: AccountEntry[] }
-export interface AssistantReply { reply: string; cart: CartLine[]; total: number; checkout: boolean; by: "ai" | "rules" }
+export interface AssistantReply { reply: string; cart: CartLine[]; total: number; checkout: boolean; by: "ai" | "rules"; heard?: string }
 
 const read = (key: string) => {
   try {
@@ -83,6 +83,9 @@ export const portal = {
   items: () => call<PortalItem[]>("/portal/items"),
   assistant: (text: string, cart: CartLine[], history: { said: string; replied: string }[]) =>
     call<AssistantReply>("/portal/assistant", "POST", { text, cart: cart.map((l) => ({ item_id: l.item_id, qty: l.qty })), history }),
+  /** The customer's voice (base64 WAV) straight to Gemini: it hears and understands in one step. */
+  voice: (audio: string, cart: CartLine[], history: { said: string; replied: string }[]) =>
+    call<AssistantReply>("/portal/assistant/voice", "POST", { audio, cart: cart.map((l) => ({ item_id: l.item_id, qty: l.qty })), history }),
   place: (cart: CartLine[], pickup: boolean, address: string, note: string) =>
     call<CustomerOrder>("/portal/orders", "POST", { lines: cart.map((l) => ({ item_id: l.item_id, qty: l.qty })), pickup, address, note }),
   orders: () => call<CustomerOrder[]>("/portal/orders"),

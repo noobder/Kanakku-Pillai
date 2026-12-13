@@ -28,6 +28,9 @@ IntentType = Literal[
     "set_price",
     "give_discount",
     "send_message",
+    "online_order",
+    "team_request",
+    "restock",
     "pin",
     "show",
     "question",
@@ -37,6 +40,11 @@ IntentType = Literal[
 ]
 
 
+ONLINE_STEPS = ["accept", "ready", "hand_over", "cancel"]  # what the shop does with a customer's online order
+# The steps each kind of decision can take (online orders, people asking to join the team, restock orders).
+STEPS = {"online_order": ONLINE_STEPS, "team_request": ["approve_admin", "approve_worker", "reject"],
+         "restock": ["approve", "confirm", "received", "paid", "cancel"]}
+ALL_STEPS = sorted({s for steps in STEPS.values() for s in steps})
 PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd", "board", "online"]
 # What can be pinned on the planning board: a chart, or news / note / text cards.
 CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"]
@@ -91,6 +99,8 @@ class Intent(BaseModel):
     notify: Optional[bool] = None  # give_discount: also tell the customer on WhatsApp
     chart: Optional[str] = None  # pin: what to put on the board (PIN_KINDS); show: which view (VIEWS)
     period: Optional[str] = None  # show: "YYYY-MM" for a month, or "YYYY-MM-DD/YYYY-MM-DD"
+    step: Optional[str] = None  # online_order: ONLINE_STEPS
+    order_no: Optional[int] = None  # online_order: the order's number, if said
     candidates: list[int] = Field(default_factory=list)  # several customers fit the name
     items: list[OrderLine] = Field(default_factory=list)
     confidence: float = 0.0

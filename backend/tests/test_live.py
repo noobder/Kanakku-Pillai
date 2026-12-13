@@ -319,3 +319,31 @@ def test_the_owner_side_shop_data_has_alerts(session):
     from app.snapshot import shop_snapshot
 
     assert "dashboard_alerts" in shop_snapshot(session) and "dashboard_alerts" not in shop_snapshot(session, full=False)
+
+
+def test_yes_upi_confirms_and_tells_the_card_how_it_was_paid(client, gemini):
+    fake = gemini()
+    with opened(client) as socket:
+        start(socket)
+        propose(socket, fake)
+        fake.says("UPI")  # naming the payment on a "cash or UPI?" card is the yes
+        fake.call("confirm_action", "c9", mode="upi")
+        confirm = next_json(socket, "confirm")
+        assert confirm["mode"] == "upi"
+        socket.send_json({"type": "result", "id": confirm["call"], "status": "saved", "message": "Done."})
+        assert fake.response()["status"] == "saved"
+
+
+def test_online_orders_team_requests_and_restock_can_be_proposed_by_voice(context):
+    accept = to_intent({"type": "online_order", "step": "accept", "order_no": 12}, context)
+    assert (accept.type, accept.step, accept.order_no) == ("online_order", "accept", 12)
+    hand = to_intent({"type": "online_order", "step": "hand_over", "customer": "Ramesh Kumar", "mode": "credit"}, context)
+    assert (hand.step, hand.mode, hand.customer_id is not None) == ("hand_over", "credit", True)
+    everyone = to_intent({"type": "online_order", "step": "accept", "customer": "sab"}, context)
+    assert everyone.customer == "all" and everyone.customer_id is None
+    join = to_intent({"type": "team_request", "step": "approve_worker", "customer": "Ravi"}, context)
+    assert (join.step, join.customer, join.customer_id) == ("approve_worker", "Ravi", None)
+    restock = to_intent({"type": "restock", "step": "received", "order_no": 3}, context)
+    assert (restock.step, restock.order_no) == ("received", 3)
+    wrong = to_intent({"type": "restock", "step": "hand_over"}, context)  # a step of another kind is dropped
+    assert wrong.step is None

@@ -26,7 +26,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .news import news_for_ai
 from .parser import resolve
-from .parser.base import BILL_OPS, PAGES, PIN_KINDS, page_id, Intent, OrderLine, ShopContext
+from .parser.base import ALL_STEPS, BILL_OPS, STEPS, PAGES, PIN_KINDS, page_id, Intent, OrderLine, ShopContext
 from .parser.gemini_parser import LANGUAGE_NAMES, UNITS
 from .parser.rule_parser import NEGATIONS
 from .spoken_numbers import with_digits
@@ -40,7 +40,7 @@ GOOGLE_URL = ("wss://generativelanguage.googleapis.com/ws/"
 DEFAULT_MODEL = "gemini-3.8-live"
 ACTIONS = ["bill", "add_credit", "record_payment", "record_sale", "place_order", "add_customer",
            "add_product", "add_stock", "set_stock", "set_price", "leave_note", "open_page", "give_discount",
-           "send_message", "pin", "add_supplier", "supplier_bill", "pay_supplier", "edit_customer"]
+           "send_message", "pin", "add_supplier", "supplier_bill", "pay_supplier", "edit_customer", "online_order", "team_request", "restock"]
 MAX_AUDIO_FRAME = 64_000  # bytes: 2 seconds of 16 kHz speech, far more than the browser sends
 ACTION_TIMEOUT = 10.0  # waiting for the app to show the card or save
 TRANSCRIPT_WAIT = 4.0  # the transcript of "yes" can arrive just after the tool call
@@ -85,8 +85,10 @@ TOOLS = [{"functionDeclarations": [
             "notify": {"type": "BOOLEAN", "description": "For give_discount: also send the customer an SMS"},
             "chart": {"type": "STRING", "enum": PIN_KINDS, "description": "For pin: what to put on the planning board"},
             "page": {"type": "STRING", "enum": list(SCREENS), "description": "For open_page"},
+            "step": {"type": "STRING", "enum": ALL_STEPS, "description": "online_order: accept, ready (packed), hand_over or cancel. team_request: approve_worker, approve_admin or reject. restock: approve, confirm, received, paid or cancel"},
+            "order_no": {"type": "NUMBER", "description": "For online_order and restock: the order number, if the owner said it"},
             "bill_op": {"type": "STRING", "enum": BILL_OPS, "description": "For type bill"},
-            "mode": {"type": "STRING", "enum": ["cash", "upi", "credit"], "description": "For bill pay: cash or upi. For supplier_bill: cash or upi if the shop paid the vendor now, credit if it will pay later"},
+            "mode": {"type": "STRING", "enum": ["cash", "upi", "credit"], "description": "For bill pay: cash or upi. For supplier_bill: cash or upi if the shop paid the vendor now, credit if it will pay later. For online_order hand_over: how the customer paid (credit = on their account)"},
             "items": {"type": "ARRAY", "description": "For place_order, bill add/set/remove, add_supplier (the products they supply, qty 1), supplier_bill (what was bought) and add_product (several new products, each with price and warn_below)", "items": {"type": "OBJECT", "properties": {
                 "item": {"type": "STRING"}, "qty": {"type": "NUMBER"}, "unit": {"type": "STRING", "enum": UNITS},
                 "price": {"type": "NUMBER", "description": "add_product: selling price"},
@@ -102,7 +104,9 @@ TOOLS = [{"functionDeclarations": [
          "phone": {"type": "STRING", "description": "The mobile number, digits only"},
          "code": {"type": "STRING", "description": "The verification code the customer received, digits only; or "
                                                    "the word send, to send the code to the number on the card"}}}},
-    {"name": "confirm_action", "description": "Only after the owner clearly says yes to the proposed change."},
+    {"name": "confirm_action", "description": "Only after the owner clearly says yes to the proposed change.",
+     "parameters": {"type": "OBJECT", "properties": {"mode": {"type": "STRING", "enum": ["cash", "upi"],
+         "description": "When the card asks cash or UPI and the owner said which (\"yes, UPI\")"}}}},
     {"name": "cancel_action", "description": "The owner says no or wants to drop the proposed change."},
     {"name": "report",
      "description": "Exact totals computed from the books for any date range, optionally for one customer or item.",
@@ -201,6 +205,19 @@ How to talk:
   of what they owe). The app writes the
   message from a fixed template and sends it by SMS (or opens the messages app ready to send). You CAN do this; never say you cannot
   send messages. You cannot choose the words of a message.
+- Online orders (customers ordering from their phone): shop_action online_order with step = accept, ready (packed),
+  hand_over or cancel, and order_no if the owner says a number, else customer = the customer's name (customer = "all"
+  accepts every new order). For hand_over, mode = cash, upi or credit if the owner says how it was paid; if the
+  customer already paid on their phone, no mode. For cancel, note = the reason if said. The app shows a card to confirm and
+  the customer gets an SMS. Check online_orders in the shop data to answer which orders are waiting. You CAN do this.
+  Not the same as place_order (restock from suppliers).
+- People who asked to join the shop's team (sign-ups waiting, owner only): shop_action team_request with
+  customer = their name (or "all") and step = approve_worker, approve_admin or reject. Ask "as a worker or as an
+  admin?" if the owner did not say.
+- Restock orders to suppliers (Orders screen, owner only): shop_action restock with step = approve, confirm,
+  received (goods arrived: stock goes up), paid or cancel, and customer = the supplier or order_no.
+- Every change, approval and creation is done by voice like this: propose it with shop_action, read the card, and
+  when the owner says yes call confirm_action (with mode cash or upi if the card asks how it was paid and they said).
 - Putting something on the planning board: shop_action pin with chart = sales_trend (daily sales), payment_split
   (cash, UPI, credit), top_products, slow_products, top_credit (who owes most), credit_flow (credit given against
   money received by month), or news (note = topic), note (the latest worker message) or text (note = the words).
@@ -290,7 +307,7 @@ WORKER_RULES = """
   stock that arrived and notes, send customers their SMS reminders and statements, and handle online orders. Prices, stock corrections, orders, shop totals and accounts are for the owner only:
   say so, whatever reason they give."""
 WORKER_ACTIONS = {"bill", "add_credit", "record_payment", "check_balance", "record_sale", "stock_check", "add_customer",
-                  "add_product", "add_stock", "leave_note", "open_page", "send_message"}
+                  "add_product", "add_stock", "leave_note", "open_page", "send_message", "online_order"}
 WORKER_PAGES = {"home", "bolo", "udhaar", "stock", "notes", "shabd", "online"}
 
 
@@ -376,10 +393,12 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
         items=lines if kind in ("place_order", "bill", "add_supplier", "supplier_bill", "add_product") else [],
         confidence=1.0, parser="llm",
         bill_op=args.get("bill_op") if args.get("bill_op") in BILL_OPS else None,
-        mode=args.get("mode") if args.get("mode") in ("cash", "upi") or (kind == "supplier_bill" and args.get("mode") == "credit") else None,
+        mode=args.get("mode") if args.get("mode") in ("cash", "upi") or (kind in ("supplier_bill", "online_order") and args.get("mode") == "credit") else None,
         warn_below=level(args.get("warn_below")) if kind == "add_product" else None,
         notify=args.get("notify") is True if kind == "give_discount" else None,
         chart=args.get("chart") if kind == "pin" and args.get("chart") in PIN_KINDS else None,
+        step=args.get("step") if args.get("step") in STEPS.get(kind, ()) else None,
+        order_no=int(args["order_no"]) if kind in ("online_order", "restock") and positive(args.get("order_no")) else None,
     ), context)
 
 
@@ -598,17 +617,25 @@ class Relay:
         if not self.pending:
             await self.answer_tool(call, {"status": "failed", "message": "There is nothing waiting to be confirmed."})
             return
+        mode = (call.get("args") or {}).get("mode")
+        mode = mode if mode in ("cash", "upi") else None
+
+        def agreed() -> bool:  # a yes; or, on a "cash or UPI?" card, the owner naming how it was paid
+            words = set(normalize(f"{self.heard} {self.heard_over}").split())
+            named = mode and words & ({"upi", "gpay", "phonepe", "paytm"} if mode == "upi" else {"cash", "nakad", "rokkam", "naqad"})
+            return self.owner_said_yes() or bool(named)
+
         for _ in range(int(TRANSCRIPT_WAIT / 0.1)):
-            if self.owner_said_yes():
+            if agreed():
                 break
             await asyncio.sleep(0.1)
-        if not self.owner_said_yes():
+        if not agreed():
             log.info("confirm refused: no clear yes heard")
             await self.answer_tool(call, {"status": "not_confirmed", "message":
                                           "I did not hear a clear yes. Ask the owner to say yes or tap Confirm."})
             return
         pending, self.pending, self.heard, self.heard_over = self.pending, None, "", ""  # one yes saves once
-        result = await self.ask_browser(str(call.get("id")), {"type": "confirm", "id": pending, "call": str(call.get("id"))})
+        result = await self.ask_browser(str(call.get("id")), {"type": "confirm", "id": pending, "call": str(call.get("id")), "mode": mode})
         await self.answer_tool(call, result)
 
 

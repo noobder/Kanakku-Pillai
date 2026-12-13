@@ -11,6 +11,8 @@ from .matching import match_customer, match_item, namesakes
 from .rule_parser import RuleParser
 from .text import normalize
 
+EVERYONE = {"all", "everyone", "everybody", "all orders", "sab", "sabhi", "sabka", "ellam", "ellarum", "ellame"}
+
 log = logging.getLogger("kanakku.parser")
 
 
@@ -21,6 +23,11 @@ def server_key() -> str:
 
 def resolve(intent: Intent, context: ShopContext) -> Intent:
     """Attach database ids and canonical names; convert grams to kg."""
+    if intent.type in ("online_order", "team_request") and intent.customer and normalize(intent.customer) in EVERYONE:
+        intent.customer = "all"  # every new online order, not a customer called "All"
+        return intent
+    if intent.type in ("team_request", "restock"):
+        return intent  # a person asking to join, or a vendor: not a customer
     if intent.customer and intent.type not in ("add_customer", "add_supplier", "supplier_bill", "pay_supplier"):
         several = namesakes(intent.customer, context)
         digits = "".join(c for c in intent.phone or "" if c.isdigit())

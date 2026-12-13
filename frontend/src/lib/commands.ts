@@ -434,6 +434,106 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       );
     }
 
+    case "team_request": {
+      // People who signed up and wait for the owner: let them in as a worker or admin, or reject them.
+      const step = intent.step === "approve_admin" || intent.step === "reject" ? intent.step : "approve_worker";
+      let waiting;
+      try {
+        waiting = (await api.users()).filter((u) => u.status === "pending");
+      } catch {
+        return answer(t.decideCmd.ownerOnly);
+      }
+      if (!waiting.length) return answer(t.decideCmd.noRequests);
+      const wanted = (intent.customer ?? "").trim().toLowerCase();
+      const chosen = intent.customer === "all" || (!wanted && waiting.length === 1) ? waiting
+        : waiting.filter((u) => u.name.toLowerCase().includes(wanted) || wanted.includes(u.name.toLowerCase()) || u.username.toLowerCase() === wanted);
+      if (!chosen.length) return answer(t.decideCmd.whoJoin(waiting.map((u) => u.name).join(", ")));
+      const names = chosen.map((u) => u.name).join(", ");
+      return confirmPlan(
+        () => (step === "reject" ? t.decideCmd.reject(names) : t.decideCmd.join(names, t.decideCmd.roles[step])),
+        async () => {
+          for (const u of chosen) await api.decide(u.id, step === "reject" ? "reject" : step === "approve_admin" ? "approve" : "employee");
+          const text = step === "reject" ? t.decideCmd.rejected(names) : t.decideCmd.joined(names);
+          return { text, speech: text };
+        },
+      );
+    }
+
+    case "restock": {
+      // A restock order to a supplier, moved one step: approve, confirm, received, paid or cancel.
+      const step = (["approve", "confirm", "received", "paid", "cancel"] as const).find((s) => s === intent.step) ?? "approve";
+      const from = { approve: ["draft", "rates"], confirm: ["approved"], received: ["confirmed"], paid: ["confirmed", "received"], cancel: ["draft", "rates", "approved", "confirmed"] }[step];
+      const open = (await api.purchases()).filter((p) => from.includes(p.status) && !(step === "paid" && p.paid));
+      const wanted = (intent.customer ?? "").trim().toLowerCase();
+      const found = intent.order_no ? open.filter((p) => p.id === intent.order_no)
+        : wanted ? open.filter((p) => p.supplier.name.toLowerCase().includes(wanted) || wanted.includes(p.supplier.name.toLowerCase())) : open;
+      if (!found.length) return answer(t.decideCmd.noRestock);
+      const what = (p: (typeof found)[number], money: (n: number) => string) => `#${p.id} (${p.supplier.name}, ${money(p.total)})`;
+      if (found.length > 1) return answer(t.decideCmd.whichRestock(found.map((p) => what(p, inr)).join("; ")), t.decideCmd.whichRestock(found.map((p) => what(p, spoken)).join("; ")));
+      const order = found[0];
+      const label = t.decideCmd.restockSteps[step];
+      return confirmPlan((money) => t.decideCmd.restock(what(order, money), label), async () => {
+        const status = { approve: "approved", confirm: "confirmed", received: "received", cancel: "cancelled" } as const;
+        await api.changePurchase(order.id, step === "paid" ? { paid: true } : { status: status[step] });
+        const text = t.decideCmd.restockDone(order.id, label);
+        return { text, speech: text };
+      });
+    }
+
+    case "online_order": {
+      // An order a customer placed from their phone: accept, packed (ready), hand over, or cancel. Always confirmed first.
+      const step = intent.step === "ready" || intent.step === "hand_over" || intent.step === "cancel" ? intent.step : "accept";
+      const allowed = { accept: ["new"], ready: ["accepted"], hand_over: ["accepted", "ready"], cancel: ["new", "accepted", "ready"] }[step];
+      const open = (await api.onlineOrders()).filter((o) => allowed.includes(o.status)).sort((a, b) => a.id - b.id);
+      const everyone = intent.customer === "all";
+      const wanted = (intent.customer ?? "").trim().toLowerCase();
+      const found = intent.order_no ? open.filter((o) => o.id === intent.order_no)
+        : everyone || !wanted ? open
+          : open.filter((o) => (intent.customer_id && o.customer_id === intent.customer_id) || o.name.toLowerCase().includes(wanted) || wanted.includes(o.name.toLowerCase()));
+      if (!found.length) return answer(t.onlineCmd.none);
+      const what = (o: (typeof found)[number], money: (n: number) => string) =>
+        t.onlineCmd.what(o.id, o.name, o.lines.map((l) => `${l.name} ${num(l.qty)}`).join(", "), money(o.total));
+      if (step === "accept" && everyone && found.length > 1) {
+        const total = found.reduce((sum, o) => sum + o.total, 0);
+        return confirmPlan((money) => t.onlineCmd.acceptAll(found.length, money(total)), async () => {
+          for (const o of found) await api.onlineStep(o.id, "accept");
+          const text = t.onlineCmd.accepted(found.map((o) => `#${o.id}`).join(", "));
+          return { text, speech: text };
+        });
+      }
+      if (found.length > 1) return answer(t.onlineCmd.which(found.map((o) => what(o, inr)).join("; ")), t.onlineCmd.which(found.map((o) => what(o, spoken)).join("; ")));
+      const order = found[0];
+      if (step === "accept") {
+        return confirmPlan((money) => t.onlineCmd.accept(what(order, money)), async () => {
+          await api.onlineStep(order.id, "accept");
+          const text = t.onlineCmd.accepted(`#${order.id}`);
+          return { text, speech: text };
+        });
+      }
+      if (step === "ready") {
+        return confirmPlan((money) => t.onlineCmd.ready(what(order, money)), async () => {
+          await api.onlineStep(order.id, "ready");
+          return { text: t.onlineCmd.readyDone(order.id), speech: t.onlineCmd.readyDone(order.id) };
+        });
+      }
+      if (step === "cancel") {
+        if (order.paid) return answer(t.onlineCmd.paidCant(order.id));
+        return confirmPlan((money) => t.onlineCmd.cancel(what(order, money)), async () => {
+          await api.onlineStep(order.id, "cancel", { reason: intent.note ?? "" });
+          return { text: t.onlineCmd.cancelled(order.id), speech: t.onlineCmd.cancelled(order.id) };
+        });
+      }
+      // hand over: already paid on the phone, or the way the customer chose / the owner said, or asked on the card
+      const known = order.paid ? order.pay_mode : intent.mode ?? order.pay_choice;
+      const how = known ? t.onlineCmd.paidAs(t.online.paid[known]) : t.onlineCmd.howPaid;
+      return confirmPlan((money) => t.onlineCmd.handOver(what(order, money), how), async (mode) => {
+        const paidWith = order.paid ? order.pay_mode! : known ?? mode;
+        await api.onlineStep(order.id, "complete", order.paid ? {} : { mode: paidWith });
+        const text = t.onlineCmd.handedOver(order.id, t.online.paid[paidWith]);
+        return { text, speech: text };
+      }, !known);
+    }
+
     case "pin": {
       const chart = intent.chart ?? "";
       const pins: Pin[] = [];

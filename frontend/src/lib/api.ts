@@ -19,7 +19,7 @@ const BASE_URL = apiBase();
 export type IntentType =
    | "bill"
   | "add_credit" | "record_payment" | "check_balance" | "record_sale" | "stock_check"
-  | "place_order" | "daily_summary" | "add_customer" | "edit_customer" | "add_supplier" | "supplier_bill" | "pay_supplier" | "question" | "give_discount" | "send_message" | "pin" | "show" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
+  | "place_order" | "daily_summary" | "add_customer" | "edit_customer" | "add_supplier" | "supplier_bill" | "pay_supplier" | "question" | "give_discount" | "send_message" | "online_order" | "team_request" | "restock" | "pin" | "show" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
 
 export type ParserName = "llm" | "rules";
 
@@ -63,6 +63,8 @@ export interface Intent {
   chart?: string | null;
   period?: string | null; // show: "YYYY-MM" or "YYYY-MM-DD/YYYY-MM-DD"
   candidates?: number[];
+  step?: "accept" | "ready" | "hand_over" | "cancel" | "approve_admin" | "approve_worker" | "reject" | "approve" | "confirm" | "received" | "paid" | null; // online_order, team_request, restock
+  order_no?: number | null; // online_order: the order's number, if said
   type: IntentType;
   customer: string | null;
   item: string | null;

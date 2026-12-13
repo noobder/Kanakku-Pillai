@@ -17,6 +17,7 @@ credit). The assistant only builds the cart: prices, stock and totals always com
 bill always goes through the same path as the counter.
 """
 
+import base64
 import hashlib
 import json
 import logging
@@ -213,6 +214,13 @@ You help them build their order (the cart): add, change or remove products, and 
 whether they are in stock. Products of this shop (name | price per unit | in stock now):
 {items}
 
+How customers talk: casually, in English, Hindi, Tamil or a mix (Hinglish, Tanglish), in any script. Understand
+everyday shop words and match them to the list by meaning, not only spelling: chini/sakkarai = sugar, atta/godhumai
+maavu = wheat flour, chawal/arisi = rice, tel/ennai = oil, doodh/paal = milk, "biscuit" = a biscuit in the list.
+Numbers can be words in any language: ek/onnu = 1, do/rendu = 2, teen/moonu = 3, char/naalu = 4, paanch/anju = 5,
+das/pathu = 10; aadha/arai = half (0.5), paav/kaal = quarter (0.25), dedh = 1.5, dhai = 2.5, "250 gram" = 0.25 kg.
+Mishearings are common: pick the product that sounds closest. If it is really unclear, ask one short question.
+
 Rules:
 - cart = the WHOLE cart after this message: every product with its quantity, using the exact names above. Keep
   what was already in the cart unless the customer changes it. The cart now: {cart}
@@ -240,6 +248,14 @@ SCHEMA = {
     },
     "required": ["reply", "cart", "checkout"],
 }
+VOICE_SCHEMA = {**SCHEMA, "properties": {"heard": {"type": "string"}, **SCHEMA["properties"]},
+                "required": ["heard", *SCHEMA["required"]]}
+VOICE_NOTE = """
+
+This message is the customer's VOICE (audio). First write in "heard" exactly what they said, in the script of their
+language (short; product names as they said them). Then answer it like a typed message. If the audio is silent or not
+speech, heard = "" and ask them to say it again."""
+MAX_AUDIO = 1_400_000  # base64 of about 40 seconds of 16 kHz mono WAV
 
 FALLBACK = {
     "en": {"added": "Done. Your order now: {cart}. Total {total}.", "empty": "Your order is empty.",
@@ -271,7 +287,8 @@ def _by_name(session: Session, name: str) -> Optional[Item]:
     return session.get(Item, found.id) if found else None
 
 
-def ask_gemini(session: Session, who: PortalSession, body: AssistantIn, lang: str, key: str) -> tuple[str, list[CartLine], bool]:
+def ask_gemini(session: Session, who: PortalSession, body: "AssistantIn | VoiceIn", lang: str, key: str,
+               audio: str = "") -> tuple[str, list[CartLine], bool, str]:
     from ..parser.gemini_parser import GeminiParser
     from .shop import shop_details
 
@@ -280,15 +297,20 @@ def ask_gemini(session: Session, who: PortalSession, body: AssistantIn, lang: st
     system = ASSISTANT.format(shop=shop_details(session)["shop_name"] or "the shop", name=who.name,
                               language=LANGUAGES.get(lang, "English"), items=listing, script=SCRIPTS.get(lang, SCRIPTS["en"]),
                               cart=json.dumps([{"item": l["name"], "qty": l["qty"]} for l in cart_now], ensure_ascii=False))
-    said = "".join(f"Customer: {t.said}\nYou: {t.replied}\n" for t in body.history[-4:]) + f"Customer: {body.text}"
-    answer = json.loads(GeminiParser(key, lang)._ask(system, said, schema=SCHEMA))
+    earlier = "".join(f"Customer: {t.said}\nYou: {t.replied}\n" for t in body.history[-4:])
+    if audio:
+        said = [{"type": "text", "text": earlier + "Customer (voice):"}, {"type": "audio", "data": audio, "mime_type": "audio/wav"}]
+        answer = json.loads(GeminiParser(key, lang)._ask(system + VOICE_NOTE, said, schema=VOICE_SCHEMA))
+    else:
+        answer = json.loads(GeminiParser(key, lang)._ask(system, earlier + f"Customer: {body.text}", schema=SCHEMA))
     lines = []
     for line in answer.get("cart") or []:
         item = _by_name(session, str(line.get("item") or "")[:60])
         qty = line.get("qty")
         if item and isinstance(qty, (int, float)) and 0 < qty <= 1000:
             lines.append(CartLine(item_id=item.id, qty=qty))
-    return str(answer.get("reply") or "")[:600], lines, bool(answer.get("checkout"))
+    heard = str(answer.get("heard") or "")[:300] if audio else body.text
+    return str(answer.get("reply") or "")[:600], lines, bool(answer.get("checkout")), heard
 
 
 def ask_rules(session: Session, body: AssistantIn, lang: str) -> tuple[str, list[CartLine], bool]:
@@ -329,7 +351,7 @@ def assistant(body: AssistantIn, session: Session = Depends(get_session), lang: 
     try:
         if not key:
             raise ValueError("no key")
-        reply, lines, checkout = ask_gemini(session, who, body, lang, key)
+        reply, lines, checkout, _ = ask_gemini(session, who, body, lang, key)
         by = "ai"
     except Exception as error:  # the AI is a convenience: the rules and the + buttons always work
         if key:
@@ -337,6 +359,33 @@ def assistant(body: AssistantIn, session: Session = Depends(get_session), lang: 
         reply, lines, checkout = ask_rules(session, body, lang)
     cart, total = priced(session, lines, lang, strict=False)
     return {"reply": reply, "cart": cart, "total": total, "checkout": checkout and bool(cart), "by": by}
+
+
+class VoiceIn(BaseModel):
+    audio: str = Field(min_length=100, max_length=MAX_AUDIO)  # base64 WAV, 16 kHz mono, recorded on the phone
+    cart: list[CartLine] = Field(default_factory=list, max_length=MAX_LINES)
+    history: list[Turn] = Field(default_factory=list, max_length=6)
+
+
+@router.post("/portal/assistant/voice")
+def assistant_voice(body: VoiceIn, session: Session = Depends(get_session), lang: str = Depends(get_lang),
+                    who: PortalSession = Depends(portal_customer)):
+    """The customer's voice goes straight to Gemini, which hears and understands it in one step (better than the
+    browser's recogniser with Indian product names and mixed languages). The audio is not kept."""
+    key = server_key()
+    if not key:
+        raise HTTPException(400, tr(lang, "portal_voice_off"))
+    try:
+        base64.b64decode(body.audio, validate=True)
+    except ValueError:
+        raise HTTPException(400, tr(lang, "portal_voice_off"))
+    try:
+        reply, lines, checkout, heard = ask_gemini(session, who, body, lang, key, audio=body.audio)
+    except Exception as error:  # noqa: BLE001 - the phone then uses its own recogniser or typing
+        log.info("voice order not understood: %s", type(error).__name__)
+        raise HTTPException(502, tr(lang, "portal_voice_off"))
+    cart, total = priced(session, lines, lang, strict=False)
+    return {"heard": heard, "reply": reply, "cart": cart, "total": total, "checkout": checkout and bool(cart), "by": "ai"}
 
 
 # ---------------------------------------------------------------- placing and following orders

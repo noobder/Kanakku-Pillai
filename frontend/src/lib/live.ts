@@ -20,7 +20,7 @@ export interface LiveHandlers {
   /** Gemini wants to change something: show the confirm card. */
   onProposal: (id: string, intent: Intent) => Promise<ToolResult>;
   /** The owner said yes (checked by the backend): save it. */
-  onConfirm: (id: string) => Promise<ToolResult>;
+  onConfirm: (id: string, mode?: "cash" | "upi") => Promise<ToolResult>; // mode: said with the yes ("yes, UPI")
   onCancel: (id: string) => void;
   /** The owner corrected the name, number or code on the waiting card. */
   onCorrect?: (card: string, fields: { name?: string; phone?: string; code?: string }) => Promise<ToolResult>;
@@ -217,7 +217,7 @@ export function startConversation(
         break;
       }
       case "confirm": {
-        const result = await handlers.onConfirm(message.id).catch(failed);
+        const result = await handlers.onConfirm(message.id, message.mode === "upi" || message.mode === "cash" ? message.mode : undefined).catch(failed);
         send({ type: "result", id: message.call, ...result });
         break;
       }

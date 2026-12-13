@@ -15,6 +15,12 @@ vi.mock("./api", () => ({
     createItem: vi.fn(),
     suppliers: vi.fn(),
     addVendorBill: vi.fn(),
+    onlineOrders: vi.fn(),
+    onlineStep: vi.fn(),
+    users: vi.fn(),
+    decide: vi.fn(),
+    purchases: vi.fn(),
+    changePurchase: vi.fn(),
   },
 }));
 
@@ -186,5 +192,62 @@ describe("shop owners' feedback", () => {
     expect(paid.text).toContain("paid now by cash?");
     await paid.run("cash");
     expect(api.addVendorBill).toHaveBeenCalledWith(3, expect.objectContaining({ paid: "cash", amount: 20 }));
+  });
+});
+
+
+describe("decisions by voice", () => {
+  const order = (id: number, name: string, status: string, extra = {}) => ({
+    id, name, phone: "91", lines: [{ item_id: 1, name: "Maggi", qty: 2, unit: "packet", rate: 14, amount: 28 }], total: 28, pickup: true,
+    address: "", note: "", status, pay_mode: null, reason: "", pay_choice: null, paid: false, customer_id: 9, came_from: "", handled_by: "",
+    created_at: "", updated_at: "", count: 1, ...extra,
+  });
+
+  it("accepts the one new online order of a customer, after a yes", async () => {
+    vi.mocked(api.onlineOrders).mockResolvedValue([order(7, "Kavya", "new"), order(8, "Meena", "new")] as never);
+    const plan = await planFor(intent({ type: "online_order", step: "accept", customer: "kavya" }), en);
+    expect(plan.kind).toBe("confirm");
+    if (plan.kind !== "confirm") return;
+    expect(plan.text).toContain("#7 from Kavya");
+    expect(api.onlineStep).not.toHaveBeenCalled(); // nothing before the yes
+    await plan.run("cash");
+    expect(api.onlineStep).toHaveBeenCalledWith(7, "accept");
+  });
+
+  it("asks which when several fit, and accepts all on 'all'", async () => {
+    vi.mocked(api.onlineOrders).mockResolvedValue([order(7, "Kavya", "new"), order(8, "Meena", "new")] as never);
+    const ask = await planFor(intent({ type: "online_order", step: "accept" }), en);
+    expect(ask.kind === "answer" && ask.text).toContain("Which online order?");
+    const all = await planFor(intent({ type: "online_order", step: "accept", customer: "all" }), en);
+    if (all.kind !== "confirm") throw new Error("expected a card");
+    await all.run("cash");
+    expect(api.onlineStep).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands over with the way the owner said, or asks cash or UPI on the card", async () => {
+    vi.mocked(api.onlineOrders).mockResolvedValue([order(7, "Kavya", "ready")] as never);
+    const credit = await planFor(intent({ type: "online_order", step: "hand_over", order_no: 7, mode: "credit" }), en);
+    if (credit.kind !== "confirm") throw new Error("expected a card");
+    expect(credit.askMode).toBe(false);
+    await credit.run("cash");
+    expect(api.onlineStep).toHaveBeenCalledWith(7, "complete", { mode: "credit" });
+    const unknown = await planFor(intent({ type: "online_order", step: "hand_over", order_no: 7 }), en);
+    if (unknown.kind !== "confirm") throw new Error("expected a card");
+    expect(unknown.askMode).toBe(true);
+    await unknown.run("upi");
+    expect(api.onlineStep).toHaveBeenLastCalledWith(7, "complete", { mode: "upi" });
+  });
+
+  it("lets a waiting worker join, and moves a restock order on", async () => {
+    vi.mocked(api.users).mockResolvedValue([{ id: 4, name: "Ravi", username: "ravi", role: "employee", status: "pending" }]);
+    const join = await planFor(intent({ type: "team_request", step: "approve_worker", customer: "ravi" }), en);
+    if (join.kind !== "confirm") throw new Error("expected a card");
+    await join.run("cash");
+    expect(api.decide).toHaveBeenCalledWith(4, "employee");
+    vi.mocked(api.purchases).mockResolvedValue([{ id: 3, status: "confirmed", total: 500, paid: false, supplier: { id: 1, name: "Agarwal Traders", phone: "" } }] as never);
+    const got = await planFor(intent({ type: "restock", step: "received", customer: "agarwal" }), en);
+    if (got.kind !== "confirm") throw new Error("expected a card");
+    await got.run("cash");
+    expect(api.changePurchase).toHaveBeenCalledWith(3, { status: "received" });
   });
 });

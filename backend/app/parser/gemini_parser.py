@@ -13,7 +13,7 @@ from typing import Optional
 import httpx
 from pydantic import BaseModel
 
-from .base import BILL_OPS, PIN_KINDS, VIEWS, page_id, Intent, IntentType, OrderLine, Parser, ShopContext, PAGES
+from .base import BILL_OPS, ONLINE_STEPS, STEPS, PIN_KINDS, VIEWS, page_id, Intent, IntentType, OrderLine, Parser, ShopContext, PAGES
 
 URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -22,7 +22,7 @@ BUSY = {500, 502, 503, 504}  # Google says "high demand, try again later"
 RETRY_PAUSE = 0.6
 TIMEOUT_SECONDS = 12.0
 UNITS = ["kg", "g", "litre", "packet", "piece", "case", "dozen"]
-CHANGES_DATA = {"add_credit", "record_payment", "record_sale", "place_order", "add_customer", "edit_customer", "add_supplier", "supplier_bill", "pay_supplier", "give_discount", "send_message",
+CHANGES_DATA = {"add_credit", "record_payment", "record_sale", "place_order", "add_customer", "edit_customer", "add_supplier", "supplier_bill", "pay_supplier", "give_discount", "send_message", "online_order", "team_request", "restock",
                 "add_product", "add_stock", "set_stock", "set_price", "leave_note"}
 MIN_CONFIDENCE = 0.5  # the owner still has to confirm every change
 
@@ -81,6 +81,17 @@ type:
 - send_message: send a customer a WhatsApp message or reminder about their account. customer. note = "purchases"
   when the owner wants the customer sent what they bought / their account entries / a statement; otherwise leave
   note empty (a reminder of what they owe).
+- online_order: do something with an order a CUSTOMER placed online from their phone (the Online orders screen).
+  step = accept ("accept the order", "Kavya ka order accept karo", "order le lo"), ready (packed, ready for pickup
+  or delivery), hand_over (given to the customer; mode = cash, upi or credit (on their account) if said) or cancel
+  (note = the reason, if said). order_no = the order number if said ("order 12"); customer = the customer's name if
+  said; customer = "all" to accept every new order. Not for restock orders to suppliers (place_order).
+- team_request: a person asked to join the shop's team in the app (sign-up waiting for approval). step =
+  approve_worker (as a worker: "approve Ravi as worker", "Ravi ko kaam pe rakh lo"), approve_admin (as an admin who
+  can see everything) or reject. customer = the person's name, or "all".
+- restock: a restock order to a supplier (the Orders screen). step = approve (rates are fine), confirm (sent to /
+  confirmed with the supplier), received (the goods arrived; stock goes up), paid (the shop paid for it) or cancel.
+  customer = the supplier's name if said, order_no = the order number if said.
 - show: wants to SEE, display or list figures or details on screen: monthly sales, daily sales, all customers, one
   person's details or account, one month's credit, products, one product, workers' notes, restock orders. chart =
   sales_by_month, sales_by_day, customers, customer (customer = name), credit_by_month, products, product (item =
@@ -146,11 +157,13 @@ SCHEMA = {
         "notify": _nullable("boolean"),
         "chart": _nullable("string"),
         "period": _nullable("string"),
+        "step": _nullable("string"),
+        "order_no": _nullable("number"),
         "items": {"type": "array", "items": _LINE},
         "confidence": {"type": "number"},
         "reply": _nullable("string"),
     },
-    "required": ["type", "customer", "item", "qty", "unit", "amount", "price", "warn_below", "note", "page", "phone", "bill_op", "mode", "notify", "chart", "period", "items", "confidence", "reply"],
+    "required": ["type", "customer", "item", "qty", "unit", "amount", "price", "warn_below", "note", "page", "phone", "bill_op", "mode", "notify", "chart", "period", "step", "order_no", "items", "confidence", "reply"],
 }
 
 
@@ -187,6 +200,8 @@ class _Result(BaseModel):
     notify: bool | None = None
     chart: str | None = None
     period: str | None = None
+    step: str | None = None
+    order_no: float | None = None
     items: list[_Line] = []
     confidence: float = 0.0
     reply: Optional[str] = None
@@ -285,7 +300,8 @@ class GeminiParser(Parser):
         self.history = history
         self.model = os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
 
-    def _ask(self, system: str, said: str, schema: dict | None = None, search: bool = False) -> str:
+    def _ask(self, system: str, said: "str | list[dict]", schema: dict | None = None, search: bool = False) -> str:
+        """`said` is text, or a list of parts (text and audio) for a voice message."""
         if not re.fullmatch(r"[\x21-\x7e]{10,200}", self.api_key):
             raise GeminiError("bad_key", "not a key")
         body = {
@@ -364,7 +380,9 @@ class GeminiParser(Parser):
         return Intent(
             type=result.type, customer=result.customer or None, item=result.item or None,
             qty=0.0 if result.type == "set_stock" and result.qty == 0 else _positive(result.qty), unit=unit, amount=_positive(result.amount), price=_positive(result.price),
-            note=(result.note or "").strip()[:500] or None if result.type in ("leave_note", "pin") else None,
+            note=(result.note or "").strip()[:500] or None if result.type in ("leave_note", "pin", "online_order") else None,
+            step=result.step if result.step in STEPS.get(result.type, ()) else None,
+            order_no=int(result.order_no) if result.type in ("online_order", "restock") and _positive(result.order_no) and result.order_no < 10**9 else None,
             notify=bool(result.notify) if result.type == "give_discount" else None,
             chart=(result.chart if result.type == "pin" and result.chart in PIN_KINDS
                    else result.chart if result.type == "show" and result.chart in VIEWS else None),
@@ -374,6 +392,6 @@ class GeminiParser(Parser):
             items=lines if result.type in ("place_order", "bill", "add_supplier", "supplier_bill", "add_product") else [],
             confidence=confidence, parser="llm", warn_below=level(result.warn_below) if new else None,
             bill_op=result.bill_op if result.type == "bill" and result.bill_op in BILL_OPS else None,
-            mode=result.mode if result.mode in ("cash", "upi") or (result.type == "supplier_bill" and result.mode == "credit") else None,
+            mode=result.mode if result.mode in ("cash", "upi") or (result.type in ("supplier_bill", "online_order") and result.mode == "credit") else None,
             reply=reply if result.type == "unknown" else None,
         )

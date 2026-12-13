@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { inr, num } from "../lib/format";
 import { portal, portalLang, PortalError, portalToken, setPortalLang, setPortalToken, type Account, type CartLine, type CustomerOrder, type PayMode, type PortalItem, type ShopInfo } from "./portalApi";
 import { PORTAL_STRINGS, type PortalLang, type PortalStrings } from "./strings";
+import { canRecord, VoiceRecorder } from "./voice";
 
 // ---------------------------------------------------------------- voice in (the browser's recogniser) and out
 interface Recogniser {
@@ -165,13 +166,13 @@ function Shop({ t, me, shop, onSignOut }: { t: PortalStrings; me: { name: string
         <button type="button" onClick={onSignOut} aria-label={t.signOut} title={t.signOut} className="flex min-h-11 w-11 items-center justify-center rounded-lg text-slate-600"><LogOut className="size-5" /></button>
       </div>
       {notice && <p role="status" className="rise mb-4 flex items-start gap-2 rounded-2xl bg-green-50 p-4 font-semibold text-green-700"><PackageCheck className="mt-0.5 size-5 shrink-0" />{notice}</p>}
-      {tab === "order" ? <Ordering t={t} me={me} onPlaced={() => { setNotice(t.placed); setTab("orders"); }} />
+      {tab === "order" ? <Ordering t={t} me={me} ai={shop.ai} onPlaced={() => { setNotice(t.placed); setTab("orders"); }} />
         : tab === "orders" ? <Orders t={t} shop={shop} /> : <AccountView t={t} />}
     </>
   );
 }
 
-function Ordering({ t, me, onPlaced }: { t: PortalStrings; me: { name: string }; onPlaced: () => void }) {
+function Ordering({ t, me, ai, onPlaced }: { t: PortalStrings; me: { name: string }; ai: boolean; onPlaced: () => void }) {
   const [items, setItems] = useState<PortalItem[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [said, setSaid] = useState<{ who: "you" | "ai"; text: string }[]>([{ who: "ai", text: t.hello(me.name) }]);
@@ -182,6 +183,7 @@ function Ordering({ t, me, onPlaced }: { t: PortalStrings; me: { name: string };
   const [query, setQuery] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const recogniser = useRef<Recogniser | null>(null);
+  const recorder = useRef<VoiceRecorder | null>(null);
   const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -216,8 +218,42 @@ function Ordering({ t, me, onPlaced }: { t: PortalStrings; me: { name: string };
     }
   }, [busy, cart, t]);
 
+  // With the shop's AI on, the voice itself goes to Gemini (better with product names and mixed languages).
+  const listenWithGemini = async () => {
+    const r = new VoiceRecorder();
+    recorder.current = r;
+    globalThis.speechSynthesis?.cancel();
+    setListening(true);
+    let audio = "";
+    try {
+      audio = await r.record();
+    } catch {
+      setListening(false);
+      return setSaid((old) => [...old, { who: "ai", text: t.noMic }]);
+    }
+    setListening(false);
+    recorder.current = null;
+    if (!audio) return;
+    setBusy(true);
+    try {
+      const answer = await portal.voice(audio, cart, history.current.slice(-4));
+      const heard = answer.heard?.trim() || "🎤";
+      setCart(answer.cart);
+      history.current.push({ said: heard, replied: answer.reply });
+      setSaid((old) => [...old, { who: "you", text: heard }, { who: "ai", text: answer.reply }]);
+      speak(answer.reply, t.speech);
+      if (answer.checkout) setReviewing(true);
+    } catch (reason) {
+      setSaid((old) => [...old, { who: "ai", text: reason instanceof PortalError && reason.message !== "offline" ? reason.message : t.problem }]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const listen = () => {
-    if (listening) return recogniser.current?.stop();
+    if (listening) return recorder.current ? recorder.current.stop() : recogniser.current?.stop();
+    if (busy) return;
+    if (ai && canRecord()) return void listenWithGemini();
     if (!RecogniserClass) return setSaid((old) => [...old, { who: "ai", text: t.noMic }]);
     const r = new RecogniserClass();
     r.lang = t.speech;
