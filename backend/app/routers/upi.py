@@ -3,7 +3,7 @@
 import random
 import threading
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlmodel import Session, select
 
 from ..db import get_session
@@ -28,12 +28,12 @@ _one_at_a_time = threading.Lock()
 
 
 @router.post("/simulate")
-def simulate(session: Session = Depends(get_session), lang: str = Depends(get_lang)):
+def simulate(background: BackgroundTasks, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
     with _one_at_a_time:
-        return _pay(session, lang)
+        return _pay(session, lang, background)
 
 
-def _pay(session: Session, lang: str):
+def _pay(session: Session, lang: str, background: BackgroundTasks = None):
     owing = [(c, balance_of(session, c.id)) for c in session.exec(select(Customer)).all()]
     owing = [(c, b) for c, b in owing if b >= 1]
     if not owing:
@@ -51,6 +51,10 @@ def _pay(session: Session, lang: str):
         raise HTTPException(409, tr(lang, "payer_unmatched", name=payer))
     customer = session.get(Customer, match.id)
     add_transaction(session, customer, "payment", amount, "upi", app_name)
+    if background is not None:
+        from .shop import receipt
+
+        receipt(session, background, customer, "payment", amount, "upi", app_name, lang)
 
     result = customer_out(session, customer)
     return {

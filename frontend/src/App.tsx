@@ -1,4 +1,4 @@
-import { BookOpenText, ChartColumn, House, PanelLeftClose, PanelLeftOpen, Presentation, LayoutDashboard, MessageSquareText, Package, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
+import { BookOpenText, ChartColumn, House, PanelLeftClose, PanelLeftOpen, Presentation, LayoutDashboard, MessageSquareText, Package, QrCode, RefreshCw, Settings, Truck, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import ThemeToggle from "./components/ThemeToggle";
 import UpiSimulator from "./components/UpiSimulator";
@@ -7,6 +7,7 @@ import { api, apiBaseUrl, onConnectionChange, type View } from "./lib/api";
 import { onTokenChange, token } from "./lib/session";
 import { EMPLOYEE_PAGES, RoleContext } from "./lib/role";
 import NotesPage from "./pages/NotesPage";
+import OnlinePage from "./pages/OnlinePage";
 import { useData } from "./lib/useData";
 import AuthPage from "./pages/AuthPage";
 import DashboardPage from "./pages/DashboardPage";
@@ -28,6 +29,7 @@ const TABS = [
   { id: "dashboard", icon: LayoutDashboard },
   { id: "udhaar", icon: BookOpenText },
   { id: "stock", icon: Package },
+  { id: "online", icon: QrCode },
   { id: "order", icon: Truck },
   { id: "hisaab", icon: ChartColumn },
   { id: "board", icon: Presentation },
@@ -76,6 +78,15 @@ export default function App() {
   const employee = user?.role === "employee";
   const tabs = employee ? TABS.filter(({ id }) => EMPLOYEE_PAGES.includes(id)) : TABS;
   const notes = useData(() => (signedIn ? api.notes() : Promise.resolve([])), [signedIn, version]);
+  // Red count on Online: orders customers placed that nobody has accepted yet. Checked every 15 seconds.
+  const [ordersTick, setOrdersTick] = useState(0);
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = window.setInterval(() => setOrdersTick((n) => n + 1), 5_000);
+    return () => window.clearInterval(timer);
+  }, [signedIn]);
+  const onlineOrders = useData(() => (signedIn ? api.onlineOrders() : Promise.resolve([])), [signedIn, version, ordersTick]);
+  const newOrders = onlineOrders.data?.filter((o) => o.status === "new").length ?? 0;
   const unread = employee ? 0 : (notes.data?.filter((note) => !note.done).length ?? 0);
   // An employee has no dashboard.
   useEffect(() => {
@@ -115,7 +126,7 @@ export default function App() {
   function changeLanguage(next: Lang) {
     localStorage.setItem(LANGUAGE_STORE, next); // read by the API and speech helpers
     setLang(next);
-    refresh(); // server text (WhatsApp links) depends on the language
+    refresh(); // server text (SMS and WhatsApp links) depends on the language
   }
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -208,6 +219,7 @@ export default function App() {
                   {tab === "udhaar" && <UdhaarPage version={version} onChanged={refresh} adding={intent === "add-customer"} />}
                   {tab === "stock" && <StockPage key={intent ?? ""} version={version} onChanged={refresh} open={intent === "add-product" || intent === "upload" ? intent : undefined} />}
                   {tab === "order" && <OrderPage version={version} onChanged={refresh} />}
+                  {tab === "online" && <OnlinePage version={version} onChanged={refresh} isMaster={user.role === "master"} />}
                   {tab === "hisaab" && <HisaabPage version={version} />}
                   {tab === "board" && !employee && <BoardPage version={version} display={display} onDisplay={setDisplay} onTalk={() => setTalkRequest((n) => n + 1)} />}
                   {tab === "notes" && <NotesPage version={version} onChanged={refresh} />}
@@ -218,7 +230,7 @@ export default function App() {
           )}
         </main>
 
-        {user && !employee && tab !== "home" && tab !== "dashboard" && tab !== "shabd" && tab !== "stock" && tab !== "order" && tab !== "board" && <UpiSimulator onChanged={refresh} />}
+        {user && !employee && tab !== "home" && tab !== "dashboard" && tab !== "shabd" && tab !== "stock" && tab !== "order" && tab !== "board" && tab !== "online" && <UpiSimulator onChanged={refresh} />}
 
         {user && (
         /* One menu: a bottom bar on phones, a sidebar on wide screens. */
@@ -231,7 +243,7 @@ export default function App() {
               {slim ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
             </button>
           </div>
-          <div className={`mx-auto grid max-w-md ${employee ? "grid-cols-3" : "grid-cols-6"} md:max-w-3xl lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3`}>
+          <div className={`mx-auto grid max-w-md ${employee ? "grid-cols-4" : "grid-cols-7"} md:max-w-3xl lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3`}>
             {tabs.map(({ id, icon: Icon }) => (
               <button
                 key={id}
@@ -246,7 +258,12 @@ export default function App() {
                 <span className={`flex h-7 w-11 items-center justify-center rounded-full lg:h-6 lg:w-6 lg:bg-transparent ${tab === id ? "bg-brand-soft" : ""}`}>
                   <Icon className="size-5" />
                 </span>
-                <span className={slim ? "lg:sr-only" : ""}>{t.tabs[id]}</span>
+                <span className={`${slim ? "lg:sr-only" : ""} ${employee ? "" : "max-[359px]:sr-only"}`}>{t.tabs[id]}</span>
+                {id === "online" && newOrders > 0 && (
+                  <span data-testid="online-badge" aria-label={t.online.newCount(newOrders)} className={`absolute right-1 top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[0.65rem] font-bold leading-5 text-white ${slim ? "" : "lg:static lg:ml-auto lg:text-xs"}`}>
+                    {newOrders}
+                  </span>
+                )}
                 {id === "stock" && running > 0 && (
                   <span data-testid="stock-badge" aria-label={t.dash.running} className={`absolute right-1 top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[0.65rem] font-bold leading-5 text-white ${slim ? "" : "lg:static lg:ml-auto lg:text-xs"}`}>
                     {running}

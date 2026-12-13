@@ -7,4 +7,4 @@ export const RoleContext = createContext<User["role"]>("master");
 export const useIsAdmin = () => useContext(RoleContext) !== "employee";
 
 /** The screens an employee may open. */
-export const EMPLOYEE_PAGES = ["home", "bolo", "udhaar", "stock", "notes", "shabd"];
+export const EMPLOYEE_PAGES = ["home", "bolo", "udhaar", "stock", "notes", "shabd", "online"];

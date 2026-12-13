@@ -1,7 +1,7 @@
 import re
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session, select
 
@@ -151,8 +151,8 @@ def add_transaction(session: Session, customer: Customer, kind: str, amount: flo
 
 
 @router.post("/transactions", status_code=201)
-def create_transaction(body: TransactionIn, session: Session = Depends(get_session), lang: str = Depends(get_lang),
-                       user: User = Depends(current_user)):
+def create_transaction(body: TransactionIn, background: BackgroundTasks, session: Session = Depends(get_session),
+                       lang: str = Depends(get_lang), user: User = Depends(current_user)):
     if body.mode == "discount" and user.role == "employee":
         raise HTTPException(403, tr(lang, "discount_owner_only"))
     if body.customer_id is not None:
@@ -176,6 +176,10 @@ def create_transaction(body: TransactionIn, session: Session = Depends(get_sessi
     if body.mode == "discount" and body.amount > balance_of(session, customer.id) + 0.001:
         raise HTTPException(400, tr(lang, "discount_too_big", name=customer.name, amount=f"₹{max(balance_of(session, customer.id), 0):g}"))
     txn = add_transaction(session, customer, body.type, body.amount, body.mode, body.note)
+    if body.mode != "discount":  # a discount has its own message, sent when the owner asks for it
+        from .shop import receipt
+
+        receipt(session, background, customer, body.type, body.amount, body.mode, body.note, lang)
     return {"transaction": txn.model_dump(mode="json"), "customer": customer_out(session, customer)}
 
 

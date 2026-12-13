@@ -7,6 +7,7 @@ A new customer, a mobile number added to an old customer, and any edit of a cust
 the number that will be on file. CUSTOMER_OTP=0 switches the check off.
 
 How the code is sent, in this order, whichever is set up in backend/.env:
+  * SMS_SIMULATOR_URL: the phone simulator (demo). The code arrives as an SMS on the simulated phone.
   * Twilio Verify: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SID. Twilio makes, sends and checks the code
     (SMS, or WhatsApp with TWILIO_VERIFY_CHANNEL=whatsapp); it takes care of India's DLT rules for SMS. The easiest.
   * Twilio SMS:   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM
@@ -48,6 +49,8 @@ def required() -> bool:
 
 def provider() -> str:
     env = lambda name: os.getenv(name, "").strip()  # noqa: E731
+    if env("SMS_SIMULATOR_URL"):
+        return "simulator"
     if env("TWILIO_ACCOUNT_SID") and env("TWILIO_AUTH_TOKEN") and env("TWILIO_VERIFY_SID"):
         return "verify"
     if env("TWILIO_ACCOUNT_SID") and env("TWILIO_AUTH_TOKEN") and env("TWILIO_FROM"):
@@ -99,6 +102,10 @@ def _verify_check(phone: str, code: str) -> bool:
 def _deliver(how: str, phone: str, code: str, text: str) -> Optional[str]:
     """Sends the code. None when it went, otherwise why not (never a key)."""
     env = lambda name: os.getenv(name, "").strip()  # noqa: E731
+    if how == "simulator":
+        from . import sms
+
+        return sms.send(phone, text)
     try:
         with httpx.Client(timeout=10) as client:
             if how == "sms":

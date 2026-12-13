@@ -1,4 +1,4 @@
-"""Checking customers' numbers with a code, editing customers, vendors' accounts, bills on WhatsApp, the shop's
+"""Checking customers' numbers with a code, editing customers, vendors' accounts, bills by SMS, the shop's
 details for the assistant, correcting the card by voice, and the data analyst agent."""
 
 import json
@@ -19,7 +19,8 @@ from tests.test_board_and_messages import anonymous, ramesh, worker_headers  # n
 @pytest.fixture()
 def otp_on(monkeypatch):
     monkeypatch.setenv("CUSTOMER_OTP", "1")
-    for name in ("TWILIO_ACCOUNT_SID", "TWILIO_VERIFY_SID", "FAST2SMS_API_KEY", "WHATSAPP_OTP_TEMPLATE"):
+    for name in ("TWILIO_ACCOUNT_SID", "TWILIO_VERIFY_SID", "FAST2SMS_API_KEY", "WHATSAPP_OTP_TEMPLATE",
+                 "SMS_SIMULATOR_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -146,7 +147,7 @@ def test_the_card_can_be_corrected_by_voice():
     assert "call correct_card" in rules
 
 
-# ---------------------------------------------------------------- bills on WhatsApp
+# ---------------------------------------------------------------- bills by SMS
 def test_the_bill_message_lists_the_products_from_the_product_list(client, monkeypatch):
     monkeypatch.delenv("WHATSAPP_TOKEN", raising=False)
     client.put("/shop", json={"shop_name": "Lakshmi Stores", "owner_name": "", "owner_phone": ""})
@@ -154,7 +155,7 @@ def test_the_bill_message_lists_the_products_from_the_product_list(client, monke
     item = next(i for i in client.get("/items").json() if i["name"] == "Sugar")
     sent = client.post(f"/customers/{person['id']}/message",
                        json={"kind": "bill", "mode": "credit", "lines": [{"item_id": item["id"], "qty": 2}]}).json()
-    assert sent["sent"] is False and "wa.me" in sent["whatsapp_url"]
+    assert sent["sent"] is False and sent["link"].startswith("sms:+")
     assert "Sugar 2" in sent["text"] and f"₹{int(item['price'] * 2)}" in sent["text"] and "Lakshmi Stores" in sent["text"]
     assert client.get("/shop").json()["auto_bill"] is True
 

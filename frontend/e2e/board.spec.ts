@@ -1,7 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
-import { askBoard, expect, test, type Page } from "./fixtures";
+import { askBoard, expect, PHONE_SIM, test, type Page } from "./fixtures";
 
-// The planning board, WhatsApp messages to customers, discounts by command, and "show me ..." opening screens.
+const lastSms = async (): Promise<string> => ((await (await fetch(`${PHONE_SIM}/phone/inbox`)).json()) as { text: string }[]).at(-1)?.text ?? "";
+
+// The planning board, SMS messages to customers, discounts by command, and "show me ..." opening screens.
 
 const API = "http://localhost:8000";
 test.use({ viewport: { width: 1440, height: 900 } }); // the board is a wide-screen planning tool; phones reach it from the dashboard
@@ -14,7 +16,7 @@ test.beforeEach(async ({ page, context }) => {
     if (!localStorage.getItem("kp-lang")) localStorage.setItem("kp-lang", "en");
   });
   await page.goto("/");
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await expect(page.getByTestId("stock-glance")).toBeVisible();
 });
 
 async function say(page: Page, text: string) {
@@ -56,13 +58,13 @@ test("the board is one screen: quick buttons change it, a worker note sits in th
   await expect(tray.locator('[data-pin="workers"]')).toHaveCount(0);
 });
 
-test("typed commands: a discount with a message, a reminder, pinning, and showing a screen", async ({ page, context }) => {
+test("typed commands: a discount with a message, a reminder, pinning, and showing a screen", async ({ page }) => {
   await say(page, "give Ramesh Kumar 250 rupees discount and send him a message");
   await expect(page.getByText("Give Ramesh Kumar a discount of ₹250? Their balance becomes ₹1,000.", { exact: false })).toBeVisible();
-  const whatsapp = context.waitForEvent("page");
   await page.getByRole("button", { name: "Confirm" }).click();
-  expect((await whatsapp).url()).toContain("wa.me/");
   await expect(page.getByText("Discount saved. Ramesh Kumar now owes ₹1,000.", { exact: false })).toBeVisible();
+  await expect(page.getByText("SMS sent to Ramesh Kumar", { exact: false })).toBeVisible(); // by itself, to the simulator
+  await expect.poll(lastSms).toContain("₹250");
   expect(await balance(page, "Ramesh Kumar")).toBe(1000);
 
   await say(page, "pin the slow products");
@@ -75,24 +77,23 @@ test("typed commands: a discount with a message, a reminder, pinning, and showin
   await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
 });
 
-test("owner details go into the reminder, which opens in WhatsApp when the Business API is not set up", async ({ page, context }) => {
+test("owner details go into the reminder SMS, which goes out by itself to the phone", async ({ page }) => {
   await page.locator('button[data-tab="shabd"]').click();
-  await expect(page.getByTestId("whatsapp-mode")).toBeVisible(); // loaded, so typing is not overwritten
+  await expect(page.getByTestId("message-mode")).toBeVisible(); // loaded, so typing is not overwritten
   await page.getByLabel("Shop name").fill("Lakshmi Stores");
   await page.getByLabel("Owner's name").fill("Akash");
   await page.getByLabel("Owner's mobile", { exact: false }).fill("9876543210");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByText("Shop details saved.")).toBeVisible();
-  await expect(page.getByTestId("whatsapp-mode")).toContainText("ready to send");
+  await expect(page.getByTestId("message-mode")).toContainText("go out by themselves");
 
   await page.locator('button[data-tab="udhaar"]').click();
   await page.getByRole("button", { name: /Ramesh Kumar/ }).click();
-  const whatsapp = context.waitForEvent("page");
   await page.getByRole("button", { name: "Send reminder" }).click();
-  const url = decodeURIComponent((await whatsapp).url());
-  expect(url).toContain("Lakshmi Stores");
-  expect(url).toContain("+919876543210");
-  await expect(page.getByText("The message to Ramesh Kumar is ready in WhatsApp", { exact: false })).toBeVisible();
+  await expect(page.getByText("SMS sent to Ramesh Kumar", { exact: false })).toBeVisible();
+  const text = await lastSms();
+  expect(text).toContain("Lakshmi Stores");
+  expect(text).toContain("+919876543210");
 });
 
 test("asking to see figures puts them on the board screen, which fits without scrolling, and “pin this” keeps it", async ({ page }) => {

@@ -289,6 +289,10 @@ Tips:
 ## How it behaves
 
 - Nothing is saved until you confirm. Balance, stock and summary questions are answered straight away.
+- A paid bill waits until the money is in: the assistant asks, and the owner's spoken "yes" (or a tap on Confirm)
+  saves it. There is no second tap after a yes.
+- Workers can send customers their statement and reminders on WhatsApp, and handle online orders; discounts and
+  shop totals stay with the owner and admins.
 - Udhaar given also counts as that day's **credit** sale, so `cash + UPI + udhaar = total sales`.
   Payments received are shown separately as *vasooli*.
 - Voice sales default to cash; switch to UPI on the confirm card.
@@ -318,6 +322,38 @@ with the owner's number from Settings → Shop and owner.
   each product, price, total and balance goes to them on WhatsApp (Settings → *Send customers their bill on
   WhatsApp*). Sent by itself with the Cloud API above; for customers outside the 24 hours, set
   `WHATSAPP_BILL_TEMPLATE` (`{{1}}` name, `{{2}}` total, `{{3}}` products, `{{4}}` balance).
+
+## Customers order from their phone (QR code)
+
+The **Online** tab (owner, admins and workers) shows the shop's QR code. A customer scans it, signs in with their
+mobile number and a one-time code, and orders by talking (or typing) to the shop's assistant, in English, Hindi or
+Tamil: it knows every product, price and what is in stock, fills the cart, removes things, and says the total. They
+can also tap + on a product. They choose pickup or delivery and place the order; nothing is charged online.
+
+The order appears on the Online tab (with a red count on the tab). The shop taps **Accept** (stock is checked),
+**Packed, ready**, then **Hand over** with how it was paid: cash, UPI or on the customer's account. Handing over
+records the sale exactly like a bill at the counter (stock goes down; *on account* adds it to the customer's credit,
+opening an account with the code-checked number if they have none). The customer follows each step under **My
+orders**, and can cancel while the order is still new. The assistant also knows the open online orders
+("any online orders?").
+
+**Making it work on real phones.** Phones cannot open `localhost`, and the microphone in a phone browser needs
+HTTPS. For a demo, run a tunnel to the frontend, for example
+`cloudflared tunnel --url http://localhost:5173`, and put the `https://…` address it prints into
+**Online → Address in the QR code** (master only). Add the same address to `APP_ORIGINS` in `backend/.env` if
+staff will also use the app through it, then `docker compose up -d`. The frontend forwards `/api` to the backend,
+so only port 5173 needs to be reachable. Without an SMS service the sign-in code is shown on the customer's screen
+(demo mode, see below).
+
+## Payment reminders
+
+**Credit → Payment reminders** lists everyone due a reminder: they owe at least the amount you set (default
+₹2,000), *or* have not paid for the number of days you set (default 30), and were not reminded in the last few days
+(default 7, so nobody gets the same message every day). The same two limits drive the dashboard's "needs your
+attention" alerts. **Send reminders** sends one WhatsApp message to each (the amount, the shop's name and the
+owner's number). With the WhatsApp Business API set up (see below), switch on *Send by itself every day* and due
+reminders go out without anyone tapping, checked every 6 hours; otherwise each message opens in WhatsApp, ready to
+send. Only the master changes the limits; admins can send. Every reminder is written to the activity log.
 
 ## Checking customers' mobile numbers (one-time code)
 

@@ -19,7 +19,7 @@ async function open(page: Page) {
     window.speechSynthesis.speak = (u) => void setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 10);
   });
   await page.goto("/");
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await expect(page.getByTestId("stock-glance")).toBeVisible();
 }
 
 const go = (page: Page, tab: "home" | "shabd") => page.locator(`button[data-tab="${tab}"]`).click();

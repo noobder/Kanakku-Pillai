@@ -21,7 +21,7 @@ from .origins import app_origins
 from .parser import server_key
 from . import otp, wake
 from .routers import wake as wake_router
-from .routers import board, shop, customers, items, orders, parse, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
+from .routers import portal, reminders, board, shop, customers, items, orders, parse, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
 from .seed import reset_data, seed_if_empty
 
 
@@ -43,8 +43,10 @@ async def lifespan(_: FastAPI):
             seed_if_empty(session)
     wake.warm_up()
     backups = asyncio.create_task(backup_daily())
+    reminding = asyncio.create_task(reminders.remind_daily())
     yield
     backups.cancel()
+    reminding.cancel()
 
 
 app = FastAPI(title="Kanakku Pillai API", lifespan=lifespan)
@@ -57,7 +59,10 @@ API_ORIGINS = ["http://localhost:8000", "http://127.0.0.1:8000"]  # "Try it out"
 async def refuse_foreign_writes(request: Request, call_next):
     """CORS only hides responses; without this any web page could still POST /reset."""
     origin = request.headers.get("origin")
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and origin and origin not in APP_ORIGINS + API_ORIGINS:
+    # The customers' ordering pages (/portal/...) are opened from a QR code at any address; they carry their own
+    # sign-in token in a header, never a cookie, so another site cannot act for the customer.
+    if (request.method not in {"GET", "HEAD", "OPTIONS"} and origin and origin not in APP_ORIGINS + API_ORIGINS
+            and not request.url.path.startswith("/portal/")):
         lang = language_of(request.headers.get("accept-language"))
         return JSONResponse({"detail": tr(lang, "not_allowed")}, status_code=403)
     return await call_next(request)
@@ -84,7 +89,7 @@ for module in (parse, customers, items):
     app.include_router(module.router, dependencies=[Depends(current_user)])
 for module in (orders, export, summary, upi):  # money totals and the demo payment are the owner's
     app.include_router(module.router, dependencies=[Depends(admin_user)])
-for module in (auth, chat, dashboard, notes, products, purchases, live, board, shop, wake_router, otp):  # these check access themselves
+for module in (auth, chat, dashboard, notes, products, purchases, live, board, shop, wake_router, otp, portal, reminders):  # these check access themselves
     app.include_router(module.router)
 
 

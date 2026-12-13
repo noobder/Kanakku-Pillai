@@ -1,4 +1,4 @@
-// The shop's name and the owner's number: put at the end of every WhatsApp message so customers can call back.
+// The shop's name and the owner's number: put at the end of every SMS so customers can call back.
 import { CheckCircle2, MessageCircle } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type User } from "../lib/api";
@@ -69,8 +69,8 @@ export default function ShopDetails({ user, version, onSaved }: { user: User; ve
       {notice && <p role="status" className="pop-in mt-3 flex items-center gap-2 rounded-xl bg-green-50 p-3 font-medium text-green-800"><CheckCircle2 className="size-5" /> {notice}</p>}
       <ErrorNote message={problem} />
       {data && (
-        <p data-testid="whatsapp-mode" className="mt-3 flex items-start gap-2 text-sm text-slate-600">
-          <MessageCircle className={`mt-0.5 size-4 shrink-0 ${data.whatsapp_auto ? "text-green-700" : ""}`} /> {data.whatsapp_auto ? s.autoOn : s.autoOff}
+        <p data-testid="message-mode" className="mt-3 flex items-start gap-2 text-sm text-slate-600">
+          <MessageCircle className={`mt-0.5 size-4 shrink-0 ${data.sms_auto ? "text-green-700" : ""}`} /> {data.sms_auto ? s.autoOn : s.autoOff}
         </p>
       )}
     </Card>

@@ -51,7 +51,10 @@ def _history(session: Session, items: dict[int, str]) -> dict:
         "product_sales_all_time": rounded(products),
         "credit_and_payment_entries": [
             {"date": t.created_at.isoformat(timespec="minutes"), "customer": names.get(t.customer_id), "type": t.type,
-             "rupees": t.amount, "mode": t.mode} for t in entries[:MAX_ENTRIES]],
+             "rupees": t.amount, "mode": t.mode,
+             # what was bought in this entry, with the rate charged; older entries only have a note
+             "products": [{k: p.get(k) for k in ("name", "qty", "unit", "rate", "amount")} for p in (t.lines or [])]
+             or None, "note": t.note or None} for t in entries[:MAX_ENTRIES]],
         "sales_entries": [
             {"date": s.created_at.isoformat(timespec="minutes"), "item": items.get(s.item_id), "qty": s.qty,
              "rupees": s.amount, "mode": s.mode} for s in sales[:MAX_SALES]],
@@ -126,7 +129,7 @@ def shop_snapshot(session: Session, full: bool = True) -> dict:
         "shop": {"name": shop["shop_name"] or "(not filled in yet: Settings, Shop and owner)",
                  "owner_name": shop["owner_name"] or "(not filled in yet)",
                  "owner_mobile_saved": bool(shop["owner_phone"]),  # the number itself is never given to the AI
-                 "whatsapp_sends_by_itself": shop["whatsapp_auto"]},
+                 "sms_sends_by_itself": shop["sms_auto"]},
         "date_today": f"{date.today():%A, %d %B %Y}",
         "number_of_customers": len(customers),
         "total_owed_to_shop_rupees": round(sum(max(c["owes_rupees"], 0) for c in customers), 2),
@@ -167,6 +170,14 @@ def shop_snapshot(session: Session, full: bool = True) -> dict:
         data["history"] = _history(session, {i.id: i.name for i in every})
         from .routers.purchases import supplier_account  # imported here, like the dashboard
 
+        from .models import CustomerOrder
+
+        data["online_orders"] = [
+            {"number": o.id, "customer": o.name, "status": o.status, "rupees": o.total, "pickup": o.pickup,
+             "products": [f"{l['name']} {l['qty']:g} {l['unit']}" for l in o.lines], "placed": o.created_at.isoformat(timespec="minutes"),
+             "payment": ("paid by UPI" if o.pay_mode == "upi" else "on their account" if o.pay_mode == "credit"
+                         else "cash when handed over" if o.pay_choice == "cash" else "not chosen yet")}
+            for o in session.exec(select(CustomerOrder).where(CustomerOrder.status.in_(("new", "accepted", "ready")))).all()]
         data["vendors"] = []
         for d in session.exec(select(Distributor).order_by(Distributor.name)).all():
             account = supplier_account(d.id, session, "en")

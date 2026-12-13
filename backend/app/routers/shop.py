@@ -1,24 +1,20 @@
-"""The shop's own details, and messages to customers on WhatsApp.
+"""The shop's own details, and messages (SMS) to customers.
 
 A message is always written here from a fixed template: what the AI or a person asks for only picks the customer
 and the kind of message, never the words, so nobody can make the shop send something else.
 
-Sending without a tap needs the WhatsApp Business Cloud API (Meta). Put WHATSAPP_TOKEN and WHATSAPP_PHONE_ID in
-backend/.env; WHATSAPP_TEMPLATE (with WHATSAPP_TEMPLATE_LANG) uses an approved template, which WhatsApp requires
-for a customer who has not written to the shop in the last 24 hours. Without them a wa.me link is returned and
-the owner taps Send in WhatsApp.
+Messages go out as SMS by themselves when an SMS service (or the phone simulator) is set up; see app/sms.py.
+Without one an sms: link is returned, which opens the messages app with the text ready, and the owner taps Send.
+WhatsApp is only used for orders to suppliers.
 """
 
 import logging
-import os
 from typing import Literal, Optional
-from urllib.parse import quote
-
-import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from .. import sms
 from ..auth import current_user, master_user, record
 from ..db import get_session
 from ..i18n import get_lang, tr
@@ -27,17 +23,17 @@ from ..spoken_numbers import indian
 from .customers import balance_of, clean_phone
 
 router = APIRouter(tags=["shop"])
-log = logging.getLogger("kanakku.whatsapp")
+log = logging.getLogger("kanakku.messages")
 
 FIELDS = ("shop_name", "owner_name", "owner_phone", "bot_name", "auto_bill")
 DEFAULT_BOT = "Kanakku Pillai"
-GRAPH = "https://graph.facebook.com/v21.0"
+GRAPH = "https://graph.facebook.com/v21.0"  # WhatsApp Cloud API, used for one-time codes sent on WhatsApp
 
 
 def shop_details(session: Session) -> dict:
     found = {f: (session.get(ShopSetting, f) or ShopSetting(key=f)).value for f in FIELDS}
     found["auto_bill"] = found["auto_bill"] != "0"  # on unless the owner switched it off
-    return {**found, "whatsapp_auto": whatsapp_ready()}
+    return {**found, "sms_auto": sms.ready(), "sms_by": sms.provider()}
 
 
 def assistant_name(session: Session) -> str:
@@ -46,16 +42,12 @@ def assistant_name(session: Session) -> str:
     return (found.value if found else "").strip() or DEFAULT_BOT
 
 
-def whatsapp_ready() -> bool:
-    return bool(os.getenv("WHATSAPP_TOKEN", "").strip() and os.getenv("WHATSAPP_PHONE_ID", "").strip())
-
-
 class ShopIn(BaseModel):
     shop_name: str = Field(default="", max_length=60)
     owner_name: str = Field(default="", max_length=60)
     owner_phone: str = Field(default="", max_length=25)
     bot_name: str = Field(default="", max_length=30)
-    auto_bill: bool = True  # send customers their bill on WhatsApp after a sale
+    auto_bill: bool = True  # send customers their bill (and receipts) by SMS
 
 
 @router.get("/shop")
@@ -95,12 +87,19 @@ def bill_lines(session: Session, lines: list, lang: str) -> tuple[list[str], flo
             raise HTTPException(404, tr(lang, "item_not_found"))
         amount = round(line.qty * item.price, 2) if line.amount is None else line.amount
         total += amount
-        shown.append(f"- {item.name} {line.qty:g} {unit_name(line.unit or item.unit, lang)}: {rupees(amount)}")
+        shown.append(product_line(item.name, line.qty, unit_name(line.unit or item.unit, lang),
+                                  amount / line.qty if line.qty else item.price, amount))
     return shown, round(total, 2)
 
 
+def product_line(name: str, qty: float, unit: str, rate: float, amount: float, indent: str = "") -> str:
+    """• Aavin Milk 2 packet × ₹22 = ₹44"""
+    return f"{indent}• {name} {qty:g} {unit} × {rupees(rate)} = {rupees(amount)}"
+
+
 def statement_lines(session: Session, customer_id: int, lang: str, count: int = 10) -> str:
-    """The customer's latest account entries, oldest first, with what they bought (the entry's own note)."""
+    """The customer's latest account entries, oldest first, with every product bought and its rate."""
+    from ..i18n import unit_name
     from ..models import Transaction
 
     entries = session.exec(select(Transaction).where(Transaction.customer_id == customer_id)
@@ -113,8 +112,12 @@ def statement_lines(session: Session, customer_id: int, lang: str, count: int = 
             what = tr(lang, "st_discount")
         else:
             what = tr(lang, "bill_upi" if e.mode == "upi" else "bill_cash")
-        note = f" — {e.note}" if e.note and not e.note.lower().startswith("udhaar") else ""
+        products = e.lines or []
+        note = f" — {e.note}" if e.note and not products and not e.note.lower().startswith("udhaar") else ""
         lines.append(f"- {e.created_at:%d-%m}: {rupees(e.amount)} {what}{note}")
+        for p in products:
+            lines.append(product_line(p.get("name", "?"), p.get("qty") or 0, unit_name(p.get("unit") or "", lang),
+                                      p.get("rate") or 0, p.get("amount") or 0, indent="   "))
     return "\n".join(lines) or tr(lang, "st_none")
 
 
@@ -148,34 +151,6 @@ def customer_message(session: Session, customer: Customer, kind: str, lang: str,
     return text
 
 
-def send_whatsapp(phone: str, text: str, customer: str, amount: str, template_env: str = "WHATSAPP_TEMPLATE",
-                  extra: Optional[list[str]] = None) -> Optional[str]:
-    """Sends through the Cloud API. None if it was sent, otherwise why not (never the token).
-
-    A plain text message only reaches a customer who wrote to the shop in the last 24 hours; an approved template
-    (WHATSAPP_TEMPLATE for account messages, WHATSAPP_BILL_TEMPLATE for bills) reaches anyone."""
-    token, phone_id = os.getenv("WHATSAPP_TOKEN", "").strip(), os.getenv("WHATSAPP_PHONE_ID", "").strip()
-    template = os.getenv(template_env, "").strip()
-    if template:
-        values = [customer, amount, *(extra or [])]
-        message = {"type": "template", "template": {
-            "name": template, "language": {"code": os.getenv("WHATSAPP_TEMPLATE_LANG", "en").strip() or "en"},
-            "components": [{"type": "body", "parameters": [{"type": "text", "text": v} for v in values]}]}}
-    else:
-        message = {"type": "text", "text": {"body": text, "preview_url": False}}
-    try:
-        with httpx.Client(timeout=10) as client:
-            response = client.post(f"{GRAPH}/{phone_id}/messages", headers={"Authorization": f"Bearer {token}"},
-                                   json={"messaging_product": "whatsapp", "to": phone, **message})
-        if response.status_code >= 400:
-            log.warning("whatsapp refused: HTTP %s", response.status_code)
-            return f"WhatsApp refused the message (HTTP {response.status_code})"
-        return None
-    except httpx.HTTPError as error:
-        log.warning("whatsapp not reachable: %s", type(error).__name__)
-        return "WhatsApp could not be reached"
-
-
 class BillLineIn(BaseModel):
     item_id: int
     qty: float = Field(gt=0, le=100_000, allow_inf_nan=False)
@@ -203,20 +178,41 @@ def message_customer(customer_id: int, body: MessageIn, session: Session = Depen
     if body.kind == "bill" and not body.lines:
         raise HTTPException(400, tr(lang, "nothing_changed"))
     text = customer_message(session, customer, body.kind, lang, body.amount, body.lines, body.mode)
-    problem = "not_set_up"
-    if whatsapp_ready():
-        if body.kind == "bill":
-            shown_lines, total = bill_lines(session, body.lines, lang)
-            problem = send_whatsapp(customer.phone, text, customer.name, rupees(total), "WHATSAPP_BILL_TEMPLATE",
-                                    ["; ".join(line.lstrip("- ") for line in shown_lines),
-                                     rupees(max(balance_of(session, customer.id), 0))])
-        else:
-            shown = rupees(body.amount if body.kind == "discount" else balance_of(session, customer.id))
-            problem = send_whatsapp(customer.phone, text, customer.name, shown)
+    problem = sms.send(customer.phone, text, shop_details(session)["shop_name"])
     record(session, "message_sent" if problem is None else "message_prepared", customer=customer.name, kind=body.kind)
     session.commit()
     return {"sent": problem is None, "problem": None if problem in (None, "not_set_up") else problem, "text": text,
-            "whatsapp_url": f"https://wa.me/{customer.phone}?text={quote(text)}"}
+            "channel": "sms", "link": sms.link(customer.phone, text)}
+
+
+def receipt(session: Session, background, customer: Customer, kind: str, amount: float, mode: Optional[str],
+            note: str, lang: str) -> None:
+    """After money comes in or credit is given: an SMS with the new balance, if the owner left bills on and SMS is
+    set up. Sent after the reply, so a slow SMS service never holds up the counter."""
+    shop = shop_details(session)
+    if not customer.phone or not shop["auto_bill"] or not sms.ready():
+        return
+    balance = rupees(max(balance_of(session, customer.id), 0))
+    name = shop["shop_name"] or "Kanakku Pillai"
+    if kind == "payment":
+        text = tr(lang, "sms_paid", shop=name, amount=rupees(amount), name=customer.name,
+                  how=tr(lang, "bill_upi" if mode == "upi" else "bill_cash"), balance=balance)
+    else:
+        text = tr(lang, "sms_credit", shop=name, amount=rupees(amount), note=f" ({note})" if note else "", balance=balance)
+    background.add_task(sms.send, customer.phone, text, name)
+    record(session, "message_sent", customer=customer.name, kind="receipt")
+    session.commit()
+
+
+def tell_customer(session: Session, customer: Optional[Customer], text: str) -> bool:
+    """A message the app sends by itself (receipts, online orders). Only when SMS is set up; never fails the caller."""
+    if not customer or not customer.phone or not sms.ready():
+        return False
+    try:
+        problem = sms.send(customer.phone, text, shop_details(session)["shop_name"])
+    except Exception:  # noqa: BLE001 - a message must never undo the entry it is about
+        problem = "error"
+    return problem is None
 
 
 @router.get("/names")

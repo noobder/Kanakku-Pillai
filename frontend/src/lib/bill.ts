@@ -81,10 +81,10 @@ export async function planBill(intent: Intent, bill: BillLine[], t: Strings): Pr
     return {
       bill,
       plan: {
-        kind: "confirm", text: text(inr), speech: text(spoken), askMode: true, payMode: intent.mode ?? "cash", tapOnly: true, clearsBill: true,
+        kind: "confirm", text: text(inr), speech: text(spoken), askMode: true, payMode: intent.mode === "upi" ? "upi" : "cash", clearsBill: true, // the owner says yes (or taps) once paid
         run: async (mode) => {
           await api.addBill({ lines, mode });
-          // A known customer paying for their bill gets it on WhatsApp too.
+          // A known customer paying for their bill gets it by SMS too.
           const sent = intent.customer_id ? await sendBill(t, intent.customer_id, lines, mode) : { text: "" };
           return { text: `${t.bill.paid} ${sent.text}`.trim(), speech: t.bill.paid, link: sent.link };
         },

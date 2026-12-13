@@ -44,7 +44,7 @@ READABLE = {
     "items": {"id", "name", "qty", "unit", "price", "avg_daily_sales", "case_size", "distributor_id", "active",
               "reorder_level", "aliases"},
     "customers": {"id", "name"},
-    "transactions": {"id", "customer_id", "type", "amount", "mode", "note", "created_at"},
+    "transactions": {"id", "customer_id", "type", "amount", "mode", "note", "lines", "created_at"},
     "distributors": {"id", "name"},
     "supplier_entries": {"id", "distributor_id", "type", "amount", "mode", "lines", "note", "purchase_id", "created_at"},
     "purchases": {"id", "distributor_id", "status", "lines", "pay_mode", "paid", "source", "created_at", "updated_at"},
@@ -52,6 +52,8 @@ READABLE = {
     "activity": {"id", "user_id", "user_name", "action", "detail", "created_at"},
     "notes": {"id", "user_id", "user_name", "text", "done", "created_at"},
     "orders": {"id", "distributor_id", "lines", "status", "created_at"},
+    "customer_orders": {"id", "name", "customer_id", "lines", "total", "pickup", "status", "pay_choice", "paid", "pay_mode",
+                        "created_at", "updated_at"},
 }
 
 SCHEMA = """SQLite. Times are local text 'YYYY-MM-DD HH:MM:SS.ffffff': use date(created_at), strftime('%Y-%m', created_at),
@@ -64,9 +66,13 @@ Money is in rupees. Only these tables and columns can be read:
   products. qty = stock now in unit, price = selling price per unit, active = 1 for products still sold,
   distributor_id = the vendor it is bought from.
 - customers(id, name).
-- transactions(id, customer_id, type, amount, mode, note, created_at): customers' credit accounts. type 'udhaar' =
-  credit given (they owe more); type 'payment' = they paid (mode 'cash' | 'upi') or got a discount (mode
-  'discount'). What a customer owes = SUM(CASE WHEN type = 'udhaar' THEN amount ELSE -amount END).
+- transactions(id, customer_id, type, amount, mode, note, lines, created_at): customers' credit accounts. type
+  'udhaar' = credit given (they owe more); type 'payment' = they paid (mode 'cash' | 'upi') or got a discount (mode
+  'discount'). What a customer owes = SUM(CASE WHEN type = 'udhaar' THEN amount ELSE -amount END). lines is JSON
+  [{item_id, name, qty, unit, rate, amount}]: the products bought on that credit entry (FROM transactions t,
+  json_each(t.lines) j, json_extract(j.value, '$.name')). Older entries have [] and the products, if any, in note.
+  For one entry (the latest, a date's), pick the entry first in a subquery (WHERE t.id = (SELECT max(id) FROM
+  transactions WHERE ...)) and then expand its lines: never LIMIT after json_each, which drops products.
 - distributors(id, name): vendors and salespeople the shop buys from.
 - supplier_entries(id, distributor_id, type, amount, mode, lines, note, purchase_id, created_at): the shop's account
   with each vendor. type 'bill' = goods bought (the shop owes more), 'payment' = the shop paid. What the shop owes =
@@ -78,7 +84,19 @@ Money is in rupees. Only these tables and columns can be read:
 - activity(id, user_id, user_name, action, detail, created_at): who did what. action 'sale' (detail: item, qty,
   unit, amount, mode), 'credit' (customer, amount), 'payment' (customer, amount), 'discount', 'customer_added',
   'product_added', 'login', ... Read detail with json_extract(detail, '$.amount').
-- notes(id, user_id, user_name, text, done, created_at): messages from workers to the owner."""
+- notes(id, user_id, user_name, text, done, created_at): messages from workers to the owner.
+- orders(id, distributor_id, lines, status, created_at): orders the shop sent to a vendor on WhatsApp (place
+  order). status 'Sent' | 'Delivered'. lines is JSON [{item_id, name, qty, unit}].
+- customer_orders(id, name, customer_id, lines, total, pickup, status, pay_choice, paid, pay_mode, created_at, updated_at): orders CUSTOMERS placed
+  online from their phone (QR code). status 'new' | 'accepted' | 'ready' | 'completed' | 'cancelled'; pay_choice is
+  what the customer chose on their phone; pay_mode 'cash' | 'upi' | 'credit' once the bill is saved (paid = 1).
+  customer_id is their customers.id. lines is JSON [{item_id, name, qty, unit, rate, amount}].
+Orders to vendors are kept in TWO tables: orders (sent on WhatsApp) and purchases (restock orders). For any question
+about orders placed, show both: SELECT ... FROM orders UNION ALL SELECT ... FROM purchases, with a column saying
+which. Goods received from a vendor are bills in supplier_entries.
+Show people and things by name, never an id: JOIN customers, items or distributors for the name. Never show a lines
+column as JSON: write it out, e.g. (SELECT group_concat(json_extract(j.value, '$.name') || ' ' ||
+json_extract(j.value, '$.qty') || ' ' || json_extract(j.value, '$.unit'), ', ') FROM json_each(o.lines) j)."""
 
 
 class Query(BaseModel):

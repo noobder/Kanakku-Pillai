@@ -12,6 +12,9 @@ vi.mock("./api", () => ({
     addSale: vi.fn(),
     createOrders: vi.fn(),
     today: vi.fn(),
+    createItem: vi.fn(),
+    suppliers: vi.fn(),
+    addVendorBill: vi.fn(),
   },
 }));
 
@@ -140,5 +143,48 @@ describe("asking to see something opens its screen", () => {
   it("needs a word for seeing, so recording a sale does not jump away", () => {
     expect(screenFor("sold 2 maggi")).toBeNull();
     expect(screenFor("Ramesh took sugar on credit")).toBeNull();
+  });
+});
+
+describe("shop owners' feedback", () => {
+  it.each(["ok yes", "sari", "seri sari", "ok podu", "ஓகே சரி", "theek hai", "yes please", "okay save", "हाँ ठीक है"])("%s confirms", (t) => {
+    expect(yesNo(t)).toBe("confirm");
+  });
+  it.each(["ji", "do", "please", "yes but 300", "ok wait"])("%s is not a yes", (t) => {
+    expect(yesNo(t)).not.toBe("confirm");
+  });
+
+  it("puts several new products on one card and saves them all with the stock warning", async () => {
+    vi.mocked(api.createItem).mockImplementation(async (body) => ({ ...maggi, id: 9, name: body.name!, qty: body.qty!, unit: body.unit!, price: body.price! }));
+    const items = [
+      { item: "Turmeric Powder", qty: 20, unit: "packet", item_id: null, price: 10, warn_below: 5 },
+      { item: "Chili Powder", qty: 20, unit: "packet", item_id: null, price: 10, warn_below: 5 },
+    ];
+    const plan = await planFor(intent({ type: "add_product", items, parser: "llm" }), en);
+    expect(plan.kind).toBe("confirm");
+    if (plan.kind !== "confirm") return;
+    expect(plan.text).toBe("Add these 2 new products: Turmeric Powder, ₹10, 20 packet, warn me below 5 packet; Chili Powder, ₹10, 20 packet, warn me below 5 packet?");
+    await plan.run("cash");
+    expect(api.createItem).toHaveBeenCalledTimes(2);
+    expect(api.createItem).toHaveBeenCalledWith({ name: "Chili Powder", price: 10, qty: 20, unit: "packet", reorder_level: 5 });
+  });
+
+  it("asks when to warn about low stock before adding a product by voice", async () => {
+    const plan = await planFor(intent({ type: "add_product", item: "Jeera", price: 30, qty: 5, parser: "llm" }), en);
+    expect(plan.kind).toBe("answer");
+    if (plan.kind === "answer") expect(plan.text).toContain("At what stock should I warn you for Jeera?");
+  });
+
+  it("asks whether goods from a vendor were paid for, and saves a paid bill as paid", async () => {
+    vi.mocked(api.suppliers).mockResolvedValue([{ id: 3, name: "Akash", phone: "", upi_id: "", items: [], item_ids: [], owed: 0 }]);
+    const goods = { type: "supplier_bill" as const, customer: "Akash", amount: 20, parser: "llm" as const, items: [{ item: "Maggi", qty: 10, unit: "packet", item_id: 1 }] };
+    const asked = await planFor(intent(goods), en);
+    expect(asked.kind === "answer" && asked.text).toBe("Did you pay Akash for these goods now (cash or UPI), or is it on credit, to pay later?");
+    vi.mocked(api.addVendorBill).mockResolvedValue({ name: "Akash", owed: 0 } as never);
+    const paid = await planFor(intent({ ...goods, mode: "cash" }), en);
+    if (paid.kind !== "confirm") throw new Error("expected a card");
+    expect(paid.text).toContain("paid now by cash?");
+    await paid.run("cash");
+    expect(api.addVendorBill).toHaveBeenCalledWith(3, expect.objectContaining({ paid: "cash", amount: 20 }));
   });
 });

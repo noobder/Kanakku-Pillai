@@ -28,6 +28,10 @@ def alerts_for(session: Session, user: User) -> list[dict]:
             alerts.append({"level": "medium", "type": "low_stock", "name": item.name, "days": info["days_left"],
                            "qty": item.qty, "unit": item.unit})
     now = datetime.now()
+    from .reminders import limits  # the owner's own limits (Credit > Reminders)
+
+    rules = limits(session)
+    high_credit, overdue_days = rules["remind_amount"] or HIGH_CREDIT, rules["remind_days"] or OVERDUE_DAYS
     for customer in session.exec(select(Customer)).all():
         balance = balance_of(session, customer.id)
         if balance <= 0:
@@ -36,9 +40,9 @@ def alerts_for(session: Session, user: User) -> list[dict]:
         paid = [t.created_at for t in txns if t.type == "payment"]
         since = max(paid) if paid else min(t.created_at for t in txns)
         days = (now - since).days
-        if days >= OVERDUE_DAYS:
+        if days >= overdue_days:
             alerts.append({"level": "high", "type": "overdue", "name": customer.name, "days": days, "amount": balance})
-        elif balance >= HIGH_CREDIT:
+        elif balance >= high_credit:
             alerts.append({"level": "medium", "type": "high_credit", "name": customer.name, "amount": balance})
     for purchase in session.exec(select(Purchase).where(Purchase.status.in_(("rates", "draft", "received")))).all():
         supplier = session.get(Distributor, purchase.distributor_id).name

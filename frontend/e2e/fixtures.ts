@@ -17,19 +17,38 @@ export const test = base.extend({
 
 export { expect };
 
-/** A customer's number is checked with a one-time code. With no SMS set up (as in tests) the code is shown. */
+/** The phone simulator (phone/ service): its SMS gateway keeps every SMS the app sends. */
+export const PHONE_SIM = "http://localhost:5180";
+
+/** The latest 6-digit code sent by SMS to a number ending in `last4`, read from the simulator's gateway. */
+export async function smsCode(last4: string): Promise<string> {
+  let code = "";
+  await expect.poll(async () => {
+    const messages: { to: string; text: string }[] = await (await fetch(`${PHONE_SIM}/phone/inbox`)).json();
+    const mine = messages.filter((m) => m.to.endsWith(last4) && /\b\d{6}\b/.test(m.text)).pop();
+    code = mine?.text.match(/\b\d{6}\b/)?.[0] ?? "";
+    return code;
+  }, { timeout: 10_000 }).not.toBe("");
+  return code;
+}
+
+/** A customer's number is checked with a one-time code: shown on screen in demo mode, otherwise read from the SMS the
+ * phone simulator received (as the customer would read it out). */
 export async function checkPhone(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: "Send code" }).click();
-  const shown = await page.getByText(/the code is \d{6}/).textContent();
-  await page.getByLabel("Code the customer got (6 digits)").fill(shown!.match(/\d{6}/)![0]);
+  const note = page.getByText(/the code is \d{6}|Code sent to/);
+  const text = (await note.first().textContent()) ?? "";
+  const code = text.match(/\d{6}/)?.[0] ?? (await smsCode(text.match(/(\d{4})\b/)![1]));
+  await page.getByLabel("Code the customer got (6 digits)").fill(code);
   await expect(page.getByTestId("phone-checked")).toBeVisible();
 }
 
-/** A pass for a number checked with a code, through the API (the demo code is in the reply when no SMS is set up). */
+/** A pass for a number checked with a code, through the API (the code comes back in demo mode, or by SMS). */
 export async function phonePass(request: import("@playwright/test").APIRequestContext, phone: string): Promise<string> {
   const api = "http://localhost:8000";
   const sent = await (await request.post(`${api}/otp/send`, { data: { phone } })).json();
-  return (await (await request.post(`${api}/otp/verify`, { data: { phone, code: sent.demo_code } })).json()).token;
+  const code = sent.demo_code ?? (await smsCode(phone.slice(-4)));
+  return (await (await request.post(`${api}/otp/verify`, { data: { phone, code } })).json()).token;
 }
 
 /** Types a question into the board's ask box: the analyst (or, without Gemini, the ready views) answers it. */

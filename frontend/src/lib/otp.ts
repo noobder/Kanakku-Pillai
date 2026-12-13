@@ -2,7 +2,7 @@
 // the next save that gives that number (a new customer, a first number, an edit) sends the pass along with it.
 
 export interface CodeSent {
-  sent_by: "sms" | "fast2sms" | "whatsapp" | "demo";
+  sent_by: "sms" | "fast2sms" | "whatsapp" | "verify" | "simulator" | "demo";
   expires_in: number;
   to: string;
   demo_code?: string; // no SMS set up: the code is shown on the shop's screen

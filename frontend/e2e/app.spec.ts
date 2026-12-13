@@ -12,7 +12,7 @@ test.beforeEach(async ({ page, context, request }) => {
     if (!localStorage.getItem("kp-lang")) localStorage.setItem("kp-lang", "en");
   });
   await page.goto("/");
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await expect(page.getByTestId("stock-glance")).toBeVisible();
 });
 
 async function say(page: Page, text: string) {
@@ -58,7 +58,7 @@ test("goods on credit lower the stock, and two people with one name are told apa
   await expect(page.getByTestId("customer-screen")).toContainText("₹50");
 });
 
-test("a bill is listed, edited, read back and paid only by the button", async ({ page }) => {
+test("a bill is listed, edited, read back, and a spoken yes after the money is taken saves it", async ({ page }) => {
   const stock = async () => (await (await page.request.get(`${API}/items`)).json()).find((i: { name: string }) => i.name === "Maggi").qty;
   await say(page, "customer wants 2 Maggi and 1 kilo sugar");
   await expect(page.getByTestId("bill")).toContainText("Sugar");
@@ -69,10 +69,9 @@ test("a bill is listed, edited, read back and paid only by the button", async ({
   await expect(page.getByText("4 packet Maggi ₹56. Total ₹56.", { exact: false }).first()).toBeVisible();
   await say(page, "that's all");
   await say(page, "I am paying");
+  expect(await stock()).toBe(96); // nothing is saved until the owner says the money is in
   await say(page, "yes");
-  expect(await stock()).toBe(96); // a word is not money
-  await page.getByRole("button", { name: "Confirm" }).click();
-  await expect(page.getByTestId("bill")).toHaveCount(0);
+  await expect(page.getByTestId("bill")).toHaveCount(0); // no second tap on Confirm needed
   expect(await stock()).toBe(92);
 });
 

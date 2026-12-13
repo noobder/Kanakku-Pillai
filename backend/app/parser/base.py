@@ -37,7 +37,7 @@ IntentType = Literal[
 ]
 
 
-PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd", "board"]
+PAGES = ["home", "dashboard", "bolo", "udhaar", "stock", "order", "hisaab", "notes", "shabd", "board", "online"]
 # What can be pinned on the planning board: a chart, or news / note / text cards.
 CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"]
 PIN_KINDS = CHARTS + ["news", "note", "text", "screen"]  # screen: whatever is on the screen now
@@ -49,7 +49,9 @@ PAGE_NAMES = {"home": "home", "dashboard": "dashboard", "credit": "udhaar", "cus
               "products": "stock", "stock": "stock", "orders": "order", "restock": "order", "suppliers": "order",
               "accounts": "hisaab", "reports": "hisaab", "notes": "notes", "settings": "shabd", "speak": "home",
               "board": "board", "planning": "board", "planning board": "board", "analysis": "board",
-              "notice board": "board", "analytics": "board", "sales": "hisaab"}
+              "notice board": "board", "analytics": "board", "sales": "hisaab",
+              "online orders": "online", "online order": "online", "customer orders": "online", "qr code": "online",
+              "qr": "online", "online": "online"}
 
 
 def page_id(name) -> str | None:
@@ -68,6 +70,8 @@ class OrderLine(BaseModel):
     qty: float = 1
     unit: Optional[str] = None
     item_id: Optional[int] = None
+    price: Optional[float] = None  # add_product: selling price of this product
+    warn_below: Optional[float] = None  # add_product: warn when stock falls to this
 
 
 class Intent(BaseModel):
@@ -82,7 +86,8 @@ class Intent(BaseModel):
     page: Optional[str] = None  # which screen to open
     phone: Optional[str] = None  # mobile number, or its last digits, as spoken
     bill_op: Optional[str] = None  # add, remove, set, read, done, pay, account, clear
-    mode: Optional[str] = None  # cash or upi, for a bill being paid
+    mode: Optional[str] = None  # cash or upi, for a bill being paid; supplier_bill: cash, upi or credit (pay later)
+    warn_below: Optional[float] = None  # add_product: warn when stock falls to this (0: no warning)
     notify: Optional[bool] = None  # give_discount: also tell the customer on WhatsApp
     chart: Optional[str] = None  # pin: what to put on the board (PIN_KINDS); show: which view (VIEWS)
     period: Optional[str] = None  # show: "YYYY-MM" for a month, or "YYYY-MM-DD/YYYY-MM-DD"

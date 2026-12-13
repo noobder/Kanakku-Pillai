@@ -32,6 +32,14 @@ Then:
 - Allow the microphone. Use a headset or a close mic if the hall is loud.
 - Plug in the charger, turn off notifications and VPN, keep a phone hotspot ready, set volume to the hall.
 
+For the QR ordering demo on a real phone:
+
+- Start a tunnel: `cloudflared tunnel --url http://localhost:5173` and copy the `https://…trycloudflare.com` address.
+- **Online** tab -> *Address in the QR code* -> paste it -> **Save address**. Scan the QR with the phone once to check
+  it opens, allow the microphone on the phone.
+- No SMS service: the sign-in code shows on the phone's screen. Say so if asked.
+- No tunnel or no internet: open `http://localhost:5173/order` in a second, phone-sized browser window instead.
+
 Sign in **before** you go on stage; the sign-in is remembered for 30 days. `preflight.py` asks for your username and
 password.
 
@@ -49,6 +57,9 @@ Wait until the screen says **Listening** before you speak. While Gemini talks, t
 | 6 | "Order two cases of Parle-G" | **"yes"**, show the WhatsApp button | Distributor chosen automatically |
 | 7 | Switch to **தமிழ்**, start again: "குப்தா ஜி எவ்வளவு பாக்கி" | | Same shop, another language |
 | 8 | Credit tab -> **Download all customers (Excel)** | | Records are protected and portable |
+| 9 | Phone: scan the QR, sign in with the code, say "2 Maggi and 1 kilo sugar", **Place order** | | The customer orders by voice, from their phone |
+| 10 | Laptop: **Online** tab -> **Accept** -> **Packed, ready** -> **UPI** | show the phone: *Handed over* | The order is tracked end to end; stock goes down |
+| 11 | Credit tab -> **Payment reminders** -> **Send reminders** | | Who crossed the shop's limits gets one WhatsApp reminder |
 
 Rehearse these exact lines. Drop any line that does not work reliably for your voice.
 
@@ -71,6 +82,8 @@ Rehearse these exact lines. Drop any line that does not work reliably for your v
 | Is the UPI payment real? | No, it is a simulation of an incoming alert |
 | What about privacy? | In live mode the voice goes to Google; questions send balances and stock. Typed commands work with no AI at all |
 | What if the owner makes a mistake? | Records cannot be edited; an opposite entry is added |
-| Is there a login? | Not yet. It is the first thing on the roadmap |
+| Is there a login? | Yes: master, admin and worker roles; customers on the QR page sign in with a one-time code |
+| Can a customer's assistant give a discount or a wrong price? | No. Prices and stock come from the shop's list; the shop accepts every order before it counts |
+| When are customers reminded to pay? | When they owe more than the shop's limit (default ₹2,000) or have not paid for 30 days, at most once a week |
 | Has a shop owner used it? | Say what is true. If none has, say that testing with owners is the next step |
 | How accurate is it? | Quote only what you measured, for example with `scripts\check_gemini.py` |

@@ -9,7 +9,7 @@ export interface Outcome {
   text: string;
   speech: string;
   orders?: Order[];
-  link?: string; // WhatsApp, ready to send, when it could not be sent by itself
+  link?: string; // an SMS (or WhatsApp to a supplier), ready to send, when it could not be sent by itself
 }
 
 export type Plan =
@@ -68,12 +68,12 @@ const quantity = (t: Strings, qty: number, unit: string) => `${num(qty)} ${unitN
 const wrongUnit = (t: Strings, item: Item, unit: string) =>
   t.wrongUnit(item.name, unitName(t, item.unit), unitName(t, unit));
 
-/** A WhatsApp message written by the server from a fixed template: sent by itself, or opened ready to send. */
+/** An SMS written by the server from a fixed template: sent by itself, or opened ready to send. */
 async function tell(t: Strings, customerId: number, name: string, kind: "balance" | "discount" | "statement" = "balance", amount = 0) {
   try {
     const result = await api.message(customerId, kind, amount);
     if (result.sent) return { text: t.msg.sent(name) };
-    return { text: result.problem ? `${result.problem}. ${t.msg.ready(name)}` : t.msg.ready(name), link: result.whatsapp_url };
+    return { text: result.problem ? `${result.problem}. ${t.msg.ready(name)}` : t.msg.ready(name), link: result.link };
   } catch (reason) {
     return { text: (reason as Error).message };
   }
@@ -92,8 +92,8 @@ export function findSupplier(suppliers: Supplier[], name: string, exact = false)
   return inside.length === 1 ? inside[0] : undefined;
 }
 
-/** After a sale to a known customer: their bill on WhatsApp, if the owner left that on. Sent by itself when the
- * WhatsApp Business API is set up; otherwise WhatsApp opens with the bill ready to send. Never fails the sale. */
+/** After a sale to a known customer: their bill by SMS, if the owner left that on. Sent by itself when an
+ * SMS service (or the phone simulator) is set up; otherwise the messages app opens with the bill ready to send. Never fails the sale. */
 export async function sendBill(t: Strings, customerId: number, lines: { item_id: number; qty: number; unit: string; amount?: number }[], mode: "credit" | "cash" | "upi"): Promise<{ text: string; link?: string }> {
   try {
     const [shop, people] = await Promise.all([api.shop(), api.customers()]);
@@ -101,7 +101,7 @@ export async function sendBill(t: Strings, customerId: number, lines: { item_id:
     if (!shop.auto_bill || !person?.phone) return { text: "" };
     const result = await api.billMessage(customerId, lines, mode);
     if (result.sent) return { text: t.billMsg.sent(person.name) };
-    return { text: result.problem ? `${result.problem}. ${t.billMsg.ready(person.name)}` : t.billMsg.ready(person.name), link: result.whatsapp_url };
+    return { text: result.problem ? `${result.problem}. ${t.billMsg.ready(person.name)}` : t.billMsg.ready(person.name), link: result.link };
   } catch {
     return { text: "" };
   }
@@ -326,18 +326,34 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
     }
 
     case "add_product": {
-      const name = intent.item;
-      if (!name) return answer(t.whatProduct);
-      if (intent.item_id) return answer(t.productExists(name));
-      const price = intent.price ?? intent.amount;
-      if (!price) return answer(t.howMuch);
-      const unit = intent.unit && intent.unit !== "case" && intent.unit !== "dozen" ? intent.unit : "piece";
-      const qty = intent.qty ?? 0;
+      // One product, or several said together: one card, one yes for all of them.
+      const many = intent.items.length > 0;
+      const wanted = many
+        ? intent.items.map((line) => ({ name: line.item, item_id: line.item_id, price: line.price ?? null, qty: line.qty ?? 0, unit: line.unit, warn: line.warn_below ?? intent.warn_below ?? null }))
+        : intent.item ? [{ name: intent.item, item_id: intent.item_id, price: intent.price ?? intent.amount, qty: intent.qty ?? 0, unit: intent.unit, warn: intent.warn_below ?? null }] : [];
+      if (!wanted.length) return answer(t.whatProduct);
+      const existing = wanted.find((p) => p.item_id);
+      if (existing) return answer(t.productExists(existing.name));
+      const priceless = wanted.find((p) => !p.price);
+      if (priceless) return answer(many ? t.howMuchFor(priceless.name) : t.howMuch);
+      // The AI asks the owner when to warn about low stock; typed rules (no AI) leave it off.
+      const noWarn = wanted.filter((p) => p.warn === null).map((p) => p.name);
+      if (noWarn.length && intent.parser === "llm") return answer(t.askWarn(noWarn.join(", ")));
+      const products = wanted.map((p) => ({ ...p, price: p.price!, warn: p.warn ?? 0, unit: p.unit && p.unit !== "case" && p.unit !== "dozen" ? p.unit : "piece" }));
+      const line = (p: (typeof products)[number], money: (n: number) => string) =>
+        `${p.name}, ${money(p.price)}, ${quantity(t, p.qty, p.unit)}${p.warn ? t.warnBelow(quantity(t, p.warn, p.unit)) : ""}`;
       return confirmPlan(
-        (money) => t.askNewProduct(name, money(price), quantity(t, qty, unit)),
+        (money) => (products.length === 1
+          ? t.askNewProduct(products[0].name, money(products[0].price), quantity(t, products[0].qty, products[0].unit)) + (products[0].warn ? t.warnBelow(quantity(t, products[0].warn, products[0].unit)) : "")
+          : t.askNewProducts(products.length, products.map((p) => line(p, money)).join("; "))),
         async () => {
-          const item = await api.createItem({ name, price, qty, unit });
-          const text = t.productSaved(item.name, quantity(t, item.qty, item.unit), inr(item.price));
+          const saved: Item[] = [];
+          for (const p of products) {
+            saved.push(await api.createItem({ name: p.name, price: p.price, qty: p.qty, unit: p.unit, reorder_level: p.warn }));
+          }
+          const text = saved.length === 1
+            ? t.productSaved(saved[0].name, quantity(t, saved[0].qty, saved[0].unit), inr(saved[0].price))
+            : t.productsSaved(saved.length, saved.map((i) => `${i.name} (${quantity(t, i.qty, i.unit)}, ${inr(i.price)})`).join(", "));
           return { text, speech: text };
         },
       );
@@ -537,19 +553,23 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
             },
             true,
           ),
-          { payMode: intent.mode ?? "cash" },
+          { payMode: intent.mode === "upi" ? "upi" : "cash" },
         );
       }
       const goods = intent.items.filter((line) => line.item_id !== null);
       const what = intent.items.map((line) => `${quantity(t, line.qty, line.unit ?? "piece")} ${line.item}`).join(", ");
       const amount = intent.amount;
       if (!amount) return answer(t.vendor.howMuchBill(vendor.name));
+      // Every time goods come in: paid now, or on credit? Asked, never assumed.
+      const paid = intent.mode === "cash" || intent.mode === "upi" ? intent.mode : null;
+      if (!paid && intent.mode !== "credit" && intent.parser === "llm") return answer(t.vendor.paidOrCredit(vendor.name));
       return confirmPlan(
-        (money) => t.vendor.askBill(vendor.name, what || "-", money(amount)) + (goods.length ? t.vendor.stockUp : ""),
+        (money) => (paid ? t.vendor.askBillPaid(vendor.name, what || "-", money(amount), paid === "upi" ? "UPI" : t.vendor.cash) : t.vendor.askBill(vendor.name, what || "-", money(amount))) + (goods.length ? t.vendor.stockUp : ""),
         async () => {
           const lines = intent.items.map((line) => (line.item_id ? { item_id: line.item_id, qty: line.qty, unit: line.unit ?? undefined } : { name: line.item, qty: line.qty, unit: line.unit ?? undefined }));
-          const after = await api.addVendorBill(vendor.id, { lines, amount, add_stock: true });
-          return { text: t.vendor.billSaved(after.name, inr(after.owed)), speech: t.vendor.billSaved(after.name, spoken(after.owed)) };
+          const after = await api.addVendorBill(vendor.id, { lines, amount, add_stock: true, ...(paid ? { paid } : {}) });
+          const done = (money: string) => (paid ? t.vendor.billPaidSaved(after.name, money) : t.vendor.billSaved(after.name, money));
+          return { text: done(inr(after.owed)), speech: done(spoken(after.owed)) };
         },
       );
     }
@@ -559,12 +579,22 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
   }
 }
 
-// Handled on the device so "haan" / "nahi" is instant and needs no server round trip.
+// Handled on the device so "haan" / "nahi" is instant and needs no server round trip. A reply made only of yes
+// words ("ok yes", "sari sari", "ஓகே சரி") is a yes.
+const YES_WORDS = new Set(["haan", "haa", "ha", "han", "haanji", "ji", "yes", "yeah", "yep", "ya", "ok", "okay", "okey", "k", "confirm", "sure", "fine",
+  "done", "correct", "right", "proceed", "save", "theek", "thik", "hai", "sahi", "pakka", "bilkul", "chalega", "kar", "do", "karo", "kardo", "please", "go", "ahead",
+  "sari", "seri", "aama", "aamam", "amam", "podu", "podunga", "pannu", "pannunga", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "ஓகே", "ஓக்கே", "போடு", "பண்ணு", "சேர்", "சேர்த்துக்கோ",
+  "हाँ", "हां", "हा", "जी", "ठीक", "है", "ओके", "सही", "कर", "दो", "करो"]);
+const YES_ONLY = new Set(["ji", "hai", "do", "kar", "karo", "please", "go", "ahead", "जी", "है", "कर", "दो", "करो", "சேர்"]); // never a yes on their own
 const YES = /^(haan|haa|ha|han|haanji|haan ji|ji haan|yes|ok|okay|theek hai|thik hai|confirm|sahi hai|yeah|yep|ஆம்|ஆமா|ஆமாம்|சரி|ஓகே|हाँ|हां|हा|जी हाँ|जी हां|हाँ जी|हां जी|ठीक है)$/;
 const NO = /^(nahi|nahin|na|no|cancel|mat karo|rehne do|ji nahi|nope|இல்லை|இல்ல|வேண்டாம்|வேணாம்|ரத்து|नहीं|नही|ना|मत करो|रहने दो|कैंसल)$/;
 
 export function yesNo(text: string): "confirm" | "cancel" | null {
   const words = text.toLowerCase().replace(/[.,!?।]/g, "").normalize("NFC").trim().split(/\s+/);
   const clean = words.filter((word, i) => word !== words[i - 1]).join(" "); // "haan haan"
-  return YES.test(clean) ? "confirm" : NO.test(clean) ? "cancel" : null;
+  if (YES.test(clean)) return "confirm";
+  if (NO.test(clean)) return "cancel";
+  const parts = clean.split(" ");
+  if (parts.length <= 4 && parts.every((w) => YES_WORDS.has(w)) && parts.some((w) => !YES_ONLY.has(w))) return "confirm";
+  return null;
 }

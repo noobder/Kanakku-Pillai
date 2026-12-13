@@ -1,4 +1,4 @@
-"""Shop details, WhatsApp messages, discounts, the planning board, and the new voice actions."""
+"""Shop details, SMS messages, discounts, the planning board, and the new voice actions."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +7,7 @@ from app.live import setup_message, to_intent
 from app.main import app
 from app.parser import parse_command
 from app.parser.base import ShopContext
-from app.routers import shop
+from app import sms
 
 
 @pytest.fixture()
@@ -28,26 +28,25 @@ def ramesh(client):
 
 
 def test_owner_details_are_saved_and_go_into_every_message(client, monkeypatch):
-    monkeypatch.delenv("WHATSAPP_TOKEN", raising=False)
     saved = client.put("/shop", json={"shop_name": "Lakshmi Stores", "owner_name": "Akash", "owner_phone": "98765 43210"}).json()
     assert saved == {"shop_name": "Lakshmi Stores", "owner_name": "Akash", "owner_phone": "919876543210", "bot_name": "", "auto_bill": True,
-                     "whatsapp_auto": False}
+                     "sms_auto": False, "sms_by": "none"}
     assert client.put("/shop", json={"owner_phone": "12ab"}).status_code == 400
 
     sent = client.post(f"/customers/{ramesh(client)['id']}/message", json={"kind": "balance"}).json()
-    assert sent["sent"] is False and sent["problem"] is None  # not set up: the owner taps Send in WhatsApp
+    assert sent["sent"] is False and sent["problem"] is None  # not set up: the owner taps Send in Messages
     assert "₹1,250" in sent["text"] and "Lakshmi Stores" in sent["text"] and "+919876543210" in sent["text"]
-    assert sent["whatsapp_url"].startswith(f"https://wa.me/{ramesh(client)['phone']}?text=")
+    assert sent["channel"] == "sms" and sent["link"].startswith(f"sms:+{ramesh(client)['phone']}?body=")
 
 
-def test_with_the_cloud_api_set_up_the_message_is_sent_by_itself(client, monkeypatch):
-    monkeypatch.setenv("WHATSAPP_TOKEN", "token")
-    monkeypatch.setenv("WHATSAPP_PHONE_ID", "123")
+def test_with_sms_set_up_the_message_is_sent_by_itself(client, monkeypatch):
+    monkeypatch.setenv("SMS_SIMULATOR_URL", "http://phone:8090/sms")
     calls = []
-    monkeypatch.setattr(shop, "send_whatsapp", lambda phone, text, name, amount: calls.append((phone, name, amount)))
+    monkeypatch.setattr(sms, "send", lambda phone, text, sender="": calls.append((phone, text)))
     sent = client.post(f"/customers/{ramesh(client)['id']}/message", json={"kind": "balance"}).json()
-    assert sent["sent"] is True and calls == [(ramesh(client)["phone"], "Ramesh Kumar", "₹1,250")]
-    assert client.get("/shop").json()["whatsapp_auto"] is True
+    assert sent["sent"] is True and calls[0][0] == ramesh(client)["phone"] and "₹1,250" in calls[0][1]
+    shop = client.get("/shop").json()
+    assert shop["sms_auto"] is True and shop["sms_by"] == "simulator"
 
 
 def test_a_discount_lowers_the_balance_but_is_not_money_collected(client):

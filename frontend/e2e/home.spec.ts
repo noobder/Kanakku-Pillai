@@ -157,3 +157,20 @@ test("the side menu folds to icons, and the assistant never sits on it", async (
   await expect.poll(async () => (await menu.boundingBox())!.width).toBeGreaterThan(200);
   expect(await clear()).toBe(true);
 });
+
+test("Home lists every product with its price and stock, sold-out and low ones first", async ({ page }) => {
+  expect((await page.request.post(`${API}/reset`)).ok()).toBeTruthy();
+  await page.goto("/");
+  const glance = page.getByTestId("stock-glance");
+  await expect(glance).toBeVisible();
+  await expect(glance.getByText("running low", { exact: false })).toBeVisible();
+  const first = glance.getByRole("listitem").first();
+  await expect(first.locator("span")).toHaveClass(/red|amber/); // the most urgent product is on top
+  await expect(glance.getByText("Maggi")).toBeVisible();
+  await expect(glance.getByText("/ packet", { exact: false }).first()).toBeVisible();
+  await glance.getByLabel("Find a product").fill("magg");
+  await expect(glance.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("tab", { name: "Today's numbers" }).click();
+  await expect(page.getByText("Recent entries")).toBeVisible();
+  expect(await serious(page)).toEqual([]);
+});

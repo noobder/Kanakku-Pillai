@@ -19,7 +19,7 @@ test("on a Hindi screen, customers' names are written in Devanagari; the records
   await page.route(/\/names\?lang=hi/, (route) =>
     route.fulfill({ json: { forms: { "Ramesh Kumar": "रमेश कुमार", "Gupta ji": "गुप्ता जी" }, pending: false } }));
   await page.goto("/");
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await expect(page.getByTestId("stock-glance")).toBeVisible();
   await page.locator('button[data-tab="udhaar"]').click();
   await page.getByRole("banner").getByRole("combobox").selectOption("hi");
   await expect(page.getByText("रमेश कुमार").first()).toBeVisible();

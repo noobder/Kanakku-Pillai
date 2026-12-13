@@ -29,6 +29,8 @@ class Transaction(SQLModel, table=True):
     amount: float
     mode: Optional[str] = None  # payments: "cash" | "upi"
     note: str = ""
+    # credit for products: what was bought, [{item_id, name, qty, unit, rate, amount}]
+    lines: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False, server_default="[]"))
     created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
 
 
@@ -249,3 +251,44 @@ class SupplierEntry(SQLModel, table=True):
     purchase_id: Optional[int] = None  # the restock order it came from, if any
     user_name: str = ""
     created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+
+
+class PortalSession(SQLModel, table=True):
+    """A customer signed in on the shop's ordering page (opened from the QR code), after a code sent to their phone."""
+
+    __tablename__ = "portal_sessions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(index=True)
+    phone: str = Field(index=True)
+    name: str
+    expires_at: NaiveDatetime
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class CustomerOrder(SQLModel, table=True):
+    """An order a customer placed from their phone. The shop accepts it; the customer chooses how to pay (cash in
+    hand, UPI, or on their account); the shop packs it and hands it over. The bill is saved through the same path
+    as the counter: when UPI is paid or the account is chosen, or, for cash, when it is handed over."""
+
+    __tablename__ = "customer_orders"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    phone: str = Field(index=True)
+    name: str
+    lines: list = Field(default_factory=list, sa_column=Column(JSON))  # [{item_id, name, qty, unit, rate, amount}]
+    total: float = 0
+    pickup: bool = True  # False: deliver to `address`
+    address: str = ""
+    note: str = ""
+    status: str = Field(default="new", index=True)  # new, accepted, ready, completed, cancelled
+    customer_id: Optional[int] = None  # their account in the shop's books (made when they first signed in)
+    pay_choice: Optional[str] = None  # what the customer chose on their phone: cash, upi, credit
+    paid: bool = False  # the bill is saved: UPI paid, or put on their account; cash is saved when handed over
+    pay_mode: Optional[str] = None  # how the bill was saved: cash, upi, credit
+    lang: str = "en"  # the customer's language, for the SMS updates
+    came_from: str = ""  # network address the order was placed from
+    reason: str = ""  # why it was cancelled
+    handled_by: str = ""
+    created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=datetime.now)

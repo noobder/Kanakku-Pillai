@@ -38,6 +38,7 @@ def test_there_is_no_way_to_edit_or_delete_through_the_api(client):
                         ("/suppliers/{supplier_id}", "patch"), ("/purchases/{purchase_id}", "patch"),
                         # not the ledger: the board's cards and the shop's own details
                         ("/pins/{pin_id}", "patch"), ("/pins/{pin_id}", "delete"), ("/shop", "put"),
+                        ("/reminders/settings", "put"), ("/portal-link", "put"),
                         # a customer edit is first logged in customer_edits, which can only grow
                         ("/customers/{customer_id}", "patch")}
 

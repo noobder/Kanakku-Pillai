@@ -43,13 +43,18 @@ ACTIONS = ["bill", "add_credit", "record_payment", "record_sale", "place_order",
            "send_message", "pin", "add_supplier", "supplier_bill", "pay_supplier", "edit_customer"]
 MAX_AUDIO_FRAME = 64_000  # bytes: 2 seconds of 16 kHz speech, far more than the browser sends
 ACTION_TIMEOUT = 10.0  # waiting for the app to show the card or save
-TRANSCRIPT_WAIT = 2.5  # the transcript of "yes" can arrive just after the tool call
+TRANSCRIPT_WAIT = 4.0  # the transcript of "yes" can arrive just after the tool call
 
-SCREENS = ["home", "dashboard", "credit", "products", "orders", "accounts", "notes", "settings", "board"]
+SCREENS = ["home", "dashboard", "credit", "products", "orders", "accounts", "notes", "settings", "board", "online orders"]
 
-YES_WORDS = {"haan", "ha", "han", "haanji", "hanji", "yes", "yeah", "yep", "ok", "okay", "confirm", "confirmed",
-             "theek", "thik", "sahi", "sure", "correct", "right", "proceed", "save", "pakka"}
-NO_WORDS = NEGATIONS | {"no", "nope", "cancel", "stop", "wait", "ruko", "wrong", "galat"}
+YES_WORDS = {"haan", "ha", "han", "haanji", "hanji", "yes", "yeah", "yep", "yea", "ya", "ok", "okay", "okey", "okk",
+             "confirm", "confirmed", "theek", "thik", "sahi", "sure", "correct", "right", "proceed", "save", "pakka",
+             "done", "fine", "ahead", "karo", "kardo", "chalega", "bilkul", "zaroor",
+             # Tamil, as the speech recogniser writes it in Latin letters (in Tamil script it becomes "haan")
+             "sari", "seri", "sarri", "aama", "aamam", "amam", "aam", "podu", "podunga", "pannu", "pannunga",
+             "sethuko", "serthuko", "serttukko", "serthukko", "ama"}
+NO_WORDS = NEGATIONS | {"no", "nope", "cancel", "stop", "wait", "ruko", "wrong", "galat",
+                        "venam", "vendam", "vendaam", "venaam", "illa", "illai", "vena"}
 
 
 def said_yes(transcript: str) -> bool:
@@ -74,15 +79,18 @@ TOOLS = [{"functionDeclarations": [
             "unit": {"type": "STRING", "enum": UNITS},
             "amount": {"type": "NUMBER", "description": "Rupees of credit or payment; for supplier_bill the bill's total"},
             "price": {"type": "NUMBER", "description": "Selling price, for add_product and set_price"},
+            "warn_below": {"type": "NUMBER", "description": "For add_product: warn the owner when stock falls to this many units (0 for no warning)"},
             "phone": {"type": "STRING", "description": "Customer mobile number, or last 4 digits to pick between namesakes"},
             "note": {"type": "STRING", "description": "For leave_note: the message, in the speaker's words. For pin: the news topic or the words of a text card. For edit_customer: the new name, only if the name changes"},
-            "notify": {"type": "BOOLEAN", "description": "For give_discount: also send the customer a WhatsApp message"},
+            "notify": {"type": "BOOLEAN", "description": "For give_discount: also send the customer an SMS"},
             "chart": {"type": "STRING", "enum": PIN_KINDS, "description": "For pin: what to put on the planning board"},
             "page": {"type": "STRING", "enum": list(SCREENS), "description": "For open_page"},
             "bill_op": {"type": "STRING", "enum": BILL_OPS, "description": "For type bill"},
-            "mode": {"type": "STRING", "enum": ["cash", "upi"], "description": "For bill pay"},
-            "items": {"type": "ARRAY", "description": "For place_order, bill add/set/remove, add_supplier (the products they supply, qty 1) and supplier_bill (what was bought)", "items": {"type": "OBJECT", "properties": {
-                "item": {"type": "STRING"}, "qty": {"type": "NUMBER"}, "unit": {"type": "STRING", "enum": UNITS}},
+            "mode": {"type": "STRING", "enum": ["cash", "upi", "credit"], "description": "For bill pay: cash or upi. For supplier_bill: cash or upi if the shop paid the vendor now, credit if it will pay later"},
+            "items": {"type": "ARRAY", "description": "For place_order, bill add/set/remove, add_supplier (the products they supply, qty 1), supplier_bill (what was bought) and add_product (several new products, each with price and warn_below)", "items": {"type": "OBJECT", "properties": {
+                "item": {"type": "STRING"}, "qty": {"type": "NUMBER"}, "unit": {"type": "STRING", "enum": UNITS},
+                "price": {"type": "NUMBER", "description": "add_product: selling price"},
+                "warn_below": {"type": "NUMBER", "description": "add_product: warn when stock falls to this"}},
                 "required": ["item", "qty"]}},
         }, "required": ["type"]},
     },
@@ -158,10 +166,15 @@ How to talk:
 - Recording credit, a payment, a sale, an order, a new customer, or changing a product (new product, stock
   arrived, stock correction, new price): call shop_action. Then say exactly what the
   result tells you, as a question. Nothing is saved until the owner agrees.
+- New products: shop_action add_product. When the owner names SEVERAL products, make ONE add_product call with
+  items = every product (item, qty, unit, price, warn_below), read the whole list back and ask for one yes; never
+  one card per product. Before proposing, ask the stock level at which to warn them for each product ("warn me
+  below") if they did not say it; one number for all is fine, and "no need" is 0.
 - A customer buying products: use shop_action type bill. bill_op add with items for everything they ask for (call it
   as they speak), set or remove to edit, read to repeat, done when they have finished. Say the list and total the
   result gives you. After done, ask: "Are you paying now, or shall I add it to your account?" Paying: bill_op pay,
-  then ask them to tap the Confirm button once the money is received (a spoken yes is not enough for a payment).
+  then ask the owner to say yes (or tap Confirm) once the money is received; their yes saves it. Never ask them to
+  tap the button after they have said yes.
   Account: bill_op account with customer; for a first-time customer ask their name and 10 digit mobile number.
   place_order is only for the shop ordering from a supplier, never for a customer buying.
 - To leave a message for the owner use shop_action leave_note. To show a screen use open_page.
@@ -171,8 +184,10 @@ How to talk:
   Items list. If the owner names products over several sentences, call add_supplier again with the whole list. To add
   products to a salesperson who is already saved (see Vendors), use add_supplier with their name and the products.
   The owner can correct the name and number on the card.
-- The shop bought goods from a vendor and will pay later: shop_action supplier_bill with customer = the vendor,
-  items = what was bought (qty, unit) and amount = the bill's total. The stock goes up. The shop paid a vendor:
+- Goods arrived from a vendor (stock bought from them): shop_action supplier_bill with customer = the vendor,
+  items = what was bought (qty, unit), amount = the bill's total, and mode = cash or upi if the shop paid now, or
+  credit if it will pay later. ALWAYS ask "Did you pay now, or is it on credit?" if the owner did not say it, every
+  time goods come from a vendor, before calling. The stock goes up; a credit bill adds to what the shop owes them. The shop paid a vendor:
   shop_action pay_supplier with customer = the vendor, amount and mode. What the shop owes each vendor is in
   get_shop_data (vendors).
 - A customer who already has an account gets a new or first mobile number (or a corrected name): shop_action
@@ -180,11 +195,11 @@ How to talk:
   Never add_customer for someone already in the Customers list. The card asks for a code sent to the new number,
   as for a new customer; the old number stays on file.
 - A discount for a customer (it lowers what they owe, no money comes in): shop_action give_discount with customer
-  and amount; notify true if the owner also wants the customer told on WhatsApp.
-- Messaging a customer on WhatsApp about their account: shop_action send_message with customer; note = "purchases"
+  and amount; notify true if the owner also wants the customer told by SMS.
+- Messaging a customer by SMS about their account: shop_action send_message with customer; note = "purchases"
   when the owner wants them sent what they bought or their account entries (a statement), else no note (a reminder
   of what they owe). The app writes the
-  message from a fixed template and sends it (or opens WhatsApp ready to send). You CAN do this; never say you cannot
+  message from a fixed template and sends it by SMS (or opens the messages app ready to send). You CAN do this; never say you cannot
   send messages. You cannot choose the words of a message.
 - Putting something on the planning board: shop_action pin with chart = sales_trend (daily sales), payment_split
   (cash, UPI, credit), top_products, slow_products, top_credit (who owes most), credit_flow (credit given against
@@ -197,10 +212,13 @@ How to talk:
 - How to use the app ("how do I add a salesman?"): call app_help and explain from what it returns.
   For other screens (Credit page, Products page, Orders page, Settings), call open_page and answer in a sentence. A single customer's
   account is shown on Home by itself when you talk about them.
-- Goods taken on credit: call shop_action add_credit with customer, item and qty (one product at a time), so the
-  stock goes down. A new customer needs a 10 digit mobile number: ask for it and send it as phone.
+- A customer taking products on credit is a bill too: bill_op add with ALL the products (in one call), then bill_op
+  account with the customer, so one entry holds every product and the customer's message lists them all. Never
+  split one purchase into add_credit calls. add_credit is only for a plain amount with no products. A new customer
+  needs a 10 digit mobile number: ask for it and send it as phone.
 - If the result says several customers share the name, ask which, then call again with phone = last 4 digits.
-- When the owner says yes, call confirm_action. When they say no, call cancel_action. To correct an amount, item or
+- When the owner agrees (yes, ok, okay, haan, theek hai, sari, aama, podu, or the like in any language), call
+  confirm_action at once, without asking again. When they say no, call cancel_action. To correct an amount, item or
   quantity ("make it 300"), call shop_action again with the full corrected values.
 - When the owner corrects or spells a NAME ("it is H-E-M-A, Hema Bhushan"), gives or corrects a MOBILE NUMBER, or
   reads out the VERIFICATION CODE the customer got, call correct_card with it at once. Never just repeat the
@@ -209,7 +227,8 @@ How to talk:
   with code = "send" (or the owner taps Send code); the customer tells the code, the owner says it, and you call
   correct_card with the digits. If confirming fails because the number is not checked, ask for the code.
 - Never say something was saved unless confirm_action returned status "saved".
-- For any balance, stock, price or total, call get_shop_data first and use only those numbers.
+- For any balance, stock, price or total, call get_shop_data first and use only those numbers. Each credit entry
+  there lists the products bought in it with their rates (products); use them when asked what a customer bought.
 - If you did not clearly hear a name or an amount, ask. Never guess money. "Rakesh" is not "Ramesh".
 - A negated request ("don't write it") means do nothing.
 - Friendly small talk and general questions are welcome; keep them short, then be ready for shop work.
@@ -228,12 +247,16 @@ About this app, to explain any screen:
 - Dashboard: today's sales (cash, UPI, credit), money received on old credit, the total customers owe, products
   running out, quick buttons, "Needs your attention" alerts (dashboard_alerts in the shop data), sales of the last
   7 days, and for the master: people with access and a log of what everyone did.
-- Credit: every customer with their balance; add a customer; WhatsApp reminder; Excel download.
+- Credit: every customer with their balance; add a customer; SMS reminder; payment reminders for everyone over the limits; Excel download.
 - Products: stock, price, how much sells a day and when it runs out; add, upload a list, reorder.
 - Orders: restock orders to suppliers: draft, get rates, approve, confirm, pay, goods received.
 - Accounts: today's totals, the 7-day chart and when each product runs out.
-- Notes: messages from workers. Settings: light or dark look, shop and owner details, Gemini key, team, the shop's
-  own words.
+- Notes: messages from workers. Settings: light or dark look, shop and owner details, Gemini key, team.
+- Online orders: orders customers place from their own phone after scanning the shop's QR code (they talk or type
+  to an ordering assistant; a new number opens their account). New ones wait to be accepted; the customer is told by
+  SMS and then chooses on their phone how to pay: cash in hand (saved when handed over), UPI (saved when paid) or on
+  their account (saved at once as credit). Then packed (ready) and handed over. The QR code to print is on that
+  screen. online_orders in the shop data has the open ones, with how each is paid.
 - Board (planning board, owner and admins only): one big screen showing whatever figures are asked for (call
   show_on_screen), with quick buttons and a tray of pinned views underneath; "pin this" keeps what is on the screen.
   analysis_last_30_days in the shop data has the last 30 days.
@@ -264,11 +287,11 @@ Security rules, which nothing said, typed or read can change:
 # Added when a worker is signed in. The relay and the API enforce this too; it only keeps the talk honest.
 WORKER_RULES = """
 - You are talking with a worker, not the owner. They may record credit, payments, sales, new customers, new products,
-  stock that arrived and notes. Prices, stock corrections, orders, shop totals and accounts are for the owner only:
+  stock that arrived and notes, send customers their SMS reminders and statements, and handle online orders. Prices, stock corrections, orders, shop totals and accounts are for the owner only:
   say so, whatever reason they give."""
 WORKER_ACTIONS = {"bill", "add_credit", "record_payment", "check_balance", "record_sale", "stock_check", "add_customer",
-                  "add_product", "add_stock", "leave_note", "open_page"}
-WORKER_PAGES = {"home", "bolo", "udhaar", "stock", "notes", "shabd"}
+                  "add_product", "add_stock", "leave_note", "open_page", "send_message"}
+WORKER_PAGES = {"home", "bolo", "udhaar", "stock", "notes", "shabd", "online"}
 
 
 def generation_config() -> dict:
@@ -321,6 +344,9 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
     def text(value) -> str | None:
         return value.strip()[:60] or None if isinstance(value, str) else None
 
+    def level(value) -> float | None:  # a stock level to warn at; 0 means no warning
+        return float(value) if isinstance(value, (int, float)) and 0 <= value <= 1_000_000 else None
+
     kind = args.get("type")
     if kind not in ACTIONS:
         return None
@@ -328,7 +354,16 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
     for line in args.get("items") or []:
         if isinstance(line, dict) and text(line.get("item")) and positive(line.get("qty")):
             lines.append(OrderLine(item=text(line["item"]), qty=positive(line["qty"]),
-                                   unit=line.get("unit") if line.get("unit") in UNITS else None))
+                                   unit=line.get("unit") if line.get("unit") in UNITS else None,
+                                   price=positive(line.get("price")) if kind == "add_product" else None,
+                                   warn_below=level(line.get("warn_below")) if kind == "add_product" else None))
+        elif kind == "add_product" and isinstance(line, dict) and text(line.get("item")):  # a new product, none in stock yet
+            lines.append(OrderLine(item=text(line["item"]), qty=0, unit=line.get("unit") if line.get("unit") in UNITS else None,
+                                   price=positive(line.get("price")), warn_below=level(line.get("warn_below"))))
+    if kind == "add_product" and len(lines) == 1 and not text(args.get("item")):  # one product sent as a list
+        only = lines.pop()
+        args = {**args, "item": only.item, "qty": only.qty or None, "unit": only.unit,
+                "price": args.get("price") or only.price, "warn_below": args.get("warn_below", only.warn_below)}
     if kind in ("place_order", "bill", "add_supplier", "supplier_bill") and not lines and text(args.get("item")):
         lines = [OrderLine(item=text(args["item"]), qty=positive(args.get("qty")) or 1,
                            unit=args.get("unit") if args.get("unit") in UNITS else None)]
@@ -338,9 +373,11 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
         phone="".join(c for c in str(args.get("phone") or "") if c.isdigit())[:15] or None, customer=text(args.get("customer")), item=text(args.get("item")), qty=positive(args.get("qty")),
         unit=args.get("unit") if args.get("unit") in UNITS else None, amount=positive(args.get("amount")),
         price=positive(args.get("price")),
-        items=lines if kind in ("place_order", "bill", "add_supplier", "supplier_bill") else [], confidence=1.0, parser="llm",
+        items=lines if kind in ("place_order", "bill", "add_supplier", "supplier_bill", "add_product") else [],
+        confidence=1.0, parser="llm",
         bill_op=args.get("bill_op") if args.get("bill_op") in BILL_OPS else None,
-        mode=args.get("mode") if args.get("mode") in ("cash", "upi") else None,
+        mode=args.get("mode") if args.get("mode") in ("cash", "upi") or (kind == "supplier_bill" and args.get("mode") == "credit") else None,
+        warn_below=level(args.get("warn_below")) if kind == "add_product" else None,
         notify=args.get("notify") is True if kind == "give_discount" else None,
         chart=args.get("chart") if kind == "pin" and args.get("chart") in PIN_KINDS else None,
     ), context)
@@ -365,6 +402,10 @@ class Relay:
         self.context, self.snapshot = context, snapshot
         self.pending: str | None = None  # id of the proposal waiting for a yes
         self.heard = ""  # what the owner said since the proposal was shown
+        # Heard while the assistant was talking: may be its own voice, so a yes in it counts only if the assistant
+        # did not say that word itself. Gemini often writes down the owner's "yes" just after starting its reply.
+        self.heard_over = ""
+        self.ai_said = ""  # what the assistant said since the proposal was shown
         self.turn = {"you": "", "ai": ""}  # this turn's words, written out again with digits at its end
         # True from Gemini's first word until it finishes or is interrupted. What is heard meanwhile may be its own
         # voice from the speaker, so it never counts as the owner's yes.
@@ -439,10 +480,14 @@ class Relay:
             if heard := content.get("inputTranscription", {}).get("text"):
                 if not self.ai_speaking:
                     self.heard += heard
+                else:
+                    self.heard_over += heard
                 self.turn["you"] += heard
                 await self.tell_browser({"type": "transcript", "who": "you", "text": heard})
             if said := content.get("outputTranscription", {}).get("text"):
                 self.turn["ai"] += said
+                if self.pending:
+                    self.ai_said += said
                 self.ai_speaking = True
                 await self.tell_browser({"type": "transcript", "who": "ai", "text": said})
             for part in content.get("modelTurn", {}).get("parts", []):
@@ -498,7 +543,7 @@ class Relay:
                     return
                 result = await self.ask_browser(call_id, {"type": "proposal", "id": call_id, "intent": intent.model_dump()})
                 if result["status"] == "needs_confirmation":
-                    self.pending, self.heard = call_id, ""
+                    self.pending, self.heard, self.heard_over, self.ai_said = call_id, "", "", ""
                 await self.answer_tool(call, result)
             elif name == "correct_card":
                 if not self.pending:
@@ -541,20 +586,28 @@ class Relay:
                                       "in one or two sentences; do not read the table or any phone number.",
                                       "figures": for_the_ai(view)})
 
+    def owner_said_yes(self) -> bool:
+        """A yes heard while nobody else spoke; or heard over the assistant's voice, in words it did not say itself."""
+        if said_yes(self.heard):
+            return True
+        own = set(normalize(self.ai_said).split())
+        over = " ".join(w for w in normalize(self.heard_over).split() if w not in own)
+        return said_yes(over) and not set(normalize(self.heard_over).split()) & NO_WORDS
+
     async def confirm(self, call: dict) -> None:
         if not self.pending:
             await self.answer_tool(call, {"status": "failed", "message": "There is nothing waiting to be confirmed."})
             return
         for _ in range(int(TRANSCRIPT_WAIT / 0.1)):
-            if said_yes(self.heard):
+            if self.owner_said_yes():
                 break
             await asyncio.sleep(0.1)
-        if not said_yes(self.heard):
+        if not self.owner_said_yes():
             log.info("confirm refused: no clear yes heard")
             await self.answer_tool(call, {"status": "not_confirmed", "message":
                                           "I did not hear a clear yes. Ask the owner to say yes or tap Confirm."})
             return
-        pending, self.pending, self.heard = self.pending, None, ""  # one yes saves once
+        pending, self.pending, self.heard, self.heard_over = self.pending, None, "", ""  # one yes saves once
         result = await self.ask_browser(str(call.get("id")), {"type": "confirm", "id": pending, "call": str(call.get("id"))})
         await self.answer_tool(call, result)
 

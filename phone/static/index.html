@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phone simulator</title>
+  <link rel="stylesheet" href="/phone/static/phone.css" />
+</head>
+<body>
+  <main class="stage">
+    <section class="phone" aria-label="Simulated customer phone">
+      <div class="screen" id="screen">
+        <div class="statusbar" aria-hidden="true">
+          <span id="clock">9:41</span>
+          <span class="notch"></span>
+          <span class="status-right"><span id="net">Wi-Fi</span> <span class="battery"><span></span></span></span>
+        </div>
+
+        <div id="banner" class="banner" role="status" aria-live="polite" hidden>
+          <button type="button" id="banner-open" class="banner-body">
+            <span class="banner-app">Messages · now</span>
+            <strong id="banner-from">SHOP</strong>
+            <span id="banner-text"></span>
+          </button>
+          <button type="button" id="banner-fill" class="banner-fill" hidden>Fill code</button>
+        </div>
+
+        <!-- home -->
+        <div class="app home" id="app-home">
+          <div class="home-clock"><span id="big-clock">9:41</span><span id="big-date"></span></div>
+          <div class="apps">
+            <button type="button" class="icon" data-open="scan" aria-label="Scan QR code">
+              <span class="glyph g-scan"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg></span>
+              <span>Scan QR</span>
+            </button>
+            <button type="button" class="icon" data-open="messages" aria-label="Messages">
+              <span class="glyph g-msg"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><b id="badge" class="badge" hidden>0</b></span>
+              <span>Messages</span>
+            </button>
+            <button type="button" class="icon" data-open="shop" aria-label="Shop ordering page">
+              <span class="glyph g-shop"><svg viewBox="0 0 24 24"><path d="M4 9l1.5-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></svg></span>
+              <span id="shop-label">Shop</span>
+            </button>
+            <button type="button" class="icon" data-open="settings" aria-label="Phone settings">
+              <span class="glyph g-set"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></span>
+              <span>Settings</span>
+            </button>
+          </div>
+          <p class="hint">Scan the shop's QR code to order.</p>
+        </div>
+
+        <!-- scan -->
+        <div class="app scan" id="app-scan" hidden>
+          <header class="bar dark"><button type="button" class="back" data-open="home" aria-label="Back">‹</button><span>Scan QR code</span></header>
+          <div class="viewfinder">
+            <div class="target" id="target"><i></i><i></i><i></i><i></i><span class="laser"></span></div>
+            <p id="scan-state">Point the camera at the QR code on the shop counter</p>
+            <div id="scan-found" class="found" hidden>
+              <p class="found-title" id="found-title">Order from the shop</p>
+              <p class="found-url" id="found-url"></p>
+              <button type="button" id="found-open" class="primary">Open</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- messages -->
+        <div class="app messages" id="app-messages" hidden>
+          <header class="bar"><button type="button" class="back" data-open="home" aria-label="Back">‹</button><span>Messages</span></header>
+          <ol class="thread" id="thread" aria-label="Messages to this phone"></ol>
+          <p class="empty" id="no-messages">No messages yet.</p>
+        </div>
+
+        <!-- shop (the shop's ordering page, loaded through this phone) -->
+        <div class="app shop" id="app-shop" hidden>
+          <iframe id="shop-frame" title="Shop ordering page" allow="microphone; autoplay; clipboard-write"></iframe>
+        </div>
+
+        <!-- settings -->
+        <div class="app settings" id="app-settings" hidden>
+          <header class="bar"><button type="button" class="back" data-open="home" aria-label="Back">‹</button><span>Settings</span></header>
+          <form id="number-form" class="card">
+            <label for="number">This phone's number</label>
+            <input id="number" inputmode="tel" maxlength="14" autocomplete="off" />
+            <p class="small">SMS sent to this number appear in Messages.</p>
+            <button class="primary" type="submit">Save</button>
+          </form>
+          <div class="card">
+            <p class="small">Network address of this phone</p>
+            <p class="mono" id="addr-settings">…</p>
+            <button type="button" id="reset-shop" class="secondary">Sign out of the shop page</button>
+          </div>
+        </div>
+
+        <button type="button" class="homebar" data-open="home" aria-label="Home"><span></span></button>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="About this simulator">
+      <h1>Customer phone simulator</h1>
+      <p>A separate machine on the network, acting as a customer's phone and as the shop's SMS service.</p>
+      <dl class="facts">
+        <dt>This phone's address</dt><dd class="mono" id="addr">…</dd>
+        <dt>Talks to the shop's server at</dt><dd class="mono" id="backend">…</dd>
+        <dt>Shop</dt><dd id="shop-name">…</dd>
+        <dt>Phone number</dt><dd class="mono" id="number-shown">…</dd>
+      </dl>
+      <div class="log-head">
+        <h2>SMS gateway log</h2>
+        <button type="button" id="clear" class="link">Clear</button>
+      </div>
+      <p class="small">Every SMS the shop sent, to any number (codes for customers added at the counter show up here too).</p>
+      <ol class="log" id="log" aria-label="All SMS sent by the shop"></ol>
+    </aside>
+  </main>
+  <script src="/phone/static/phone.js"></script>
+</body>
+</html>

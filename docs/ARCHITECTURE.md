@@ -17,6 +17,8 @@
 | REST API | `backend/app/routers/` | The only way anything is written |
 | Ledger | `backend/app/models.py`, `ledger.py` | SQLite; triggers stop edits and deletes |
 | Export | `backend/app/routers/export.py` | Excel files |
+| Customer ordering (QR) | `backend/app/routers/portal.py`, `frontend/src/portal/`, `frontend/src/pages/OnlinePage.tsx` | Customers sign in with a code, order by voice; the shop accepts, packs and hands over |
+| Payment reminders | `backend/app/routers/reminders.py` | Who is over the shop's credit limits; sends WhatsApp reminders, by hand or daily |
 
 ## Safety rules
 
@@ -29,11 +31,15 @@
 | Impossible entries | Amount limits, unit checks, stock cannot go below zero |
 | History is rewritten | Database triggers refuse updates and deletes |
 | Another website uses the app or your key | Origin checks on the REST API and the WebSocket; ports bound to this computer |
+| A customer's order is changed by someone else | Customers sign in with a one-time code to their number and see only their own orders; prices and stock come from the shop's list, never from the assistant |
+| A customer is reminded every day | A reminder is not sent again for the "do not remind again" days; each one is logged |
 | The key leaks | Sent in a header or the first WebSocket message, never in an address; not logged or stored on the server |
 
 ## Limits
 
-- No login: anyone at this computer can add entries and download data.
+- Sign-in with roles (master, admin, worker). Customers on the QR page sign in with a code sent to their number; without
+  an SMS service the code is shown on screen (demo mode).
+- Phones need the app on an HTTPS address (a tunnel or a real host) to use the QR page and its microphone.
 - Gemini can mishear. The confirm card is the owner's check; read it before saying yes.
 - Because the mic is ignored while Gemini talks, you cannot interrupt it mid-sentence.
 - Live conversation and the simple mic need internet. Typed commands with the offline rules do not.

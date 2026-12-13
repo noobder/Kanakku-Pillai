@@ -1,6 +1,7 @@
 import { Check, CircleCheck, History, LoaderCircle, SendHorizontal, X } from "lucide-react";
 import { useDrag } from "../lib/drag";
 import BillCard from "../components/BillCard";
+import StockGlance from "../components/StockGlance";
 import { aboutBill, billText, planBill, type BillLine } from "../lib/bill";
 import DataScreen, { mentioned } from "../components/DataScreen";
 import Bot from "../components/Bot";
@@ -195,6 +196,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
   const { data: today, error: todayError } = useData(() => (isAdmin ? api.today() : Promise.resolve(undefined)), [version, isAdmin]);
   const { data: people } = useData(api.customers, [version]);
   const { data: products } = useData(api.items, [version]);
+  const [sideTab, setSideTab] = useState<"stock" | "today">("stock"); // the card beside the conversation
 
   useEffect(() => {
     mounted.current = true;
@@ -249,7 +251,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
       onChanged();
       if (!mounted.current) return { status: "saved", message: outcome.speech };
       setReply({ ...outcome, parser: plan.parser });
-      // May be blocked after a spoken "haan"; the WhatsApp button is always shown too.
+      // May be blocked after a spoken "haan"; the "Open in Messages" button is always shown too.
       if (outcome.orders?.length === 1) window.open(outcome.orders[0].whatsapp_url, "_blank", "noopener");
       if (outcome.link) window.open(outcome.link, "_blank", "noopener");
       say("ai", outcome.text);
@@ -749,9 +751,28 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
           </ol>
         </section>
 
-        {isAdmin && (
-        <section tabIndex={0} aria-label={t.statsTitle} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-          <h2 className="mb-2 text-lg font-bold">{t.statsTitle}</h2>
+        <section aria-label={sideTab === "stock" || !isAdmin ? t.glance.title : t.statsTitle} className="flex flex-col rounded-3xl border border-slate-200 bg-white p-5 shadow-sm max-lg:max-h-[32rem] lg:min-h-0 lg:flex-1">
+          {isAdmin ? (
+            <div role="tablist" aria-label={t.glance.tabs} className="mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+              {(["stock", "today"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={sideTab === tab}
+                  onClick={() => setSideTab(tab)}
+                  className={`min-h-10 rounded-lg px-2 text-sm font-bold transition-colors ${sideTab === tab ? "bg-white text-brand-dark shadow-sm" : "text-slate-600"}`}
+                >
+                  {tab === "stock" ? t.glance.title : t.statsTitle}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <h2 className="mb-3 text-lg font-bold">{t.glance.title}</h2>
+          )}
+          {(sideTab === "stock" || !isAdmin) && <StockGlance items={products} />}
+        {isAdmin && sideTab === "today" && (
+        <div tabIndex={0} role="tabpanel" aria-label={t.statsTitle} className="min-h-0 flex-1 overflow-y-auto">
       <ErrorNote message={todayError} />
       {!today && !todayError && <Loading />}
       {today && (
@@ -786,8 +807,9 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
           </ul>
         </>
       )}
-        </section>
+        </div>
         )}
+        </section>
         </aside>
       </div>
     </div>

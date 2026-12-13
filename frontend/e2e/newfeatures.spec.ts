@@ -76,11 +76,11 @@ test("the board has no ready-made buttons: any question goes in the ask box", as
   expect(await serious(page)).toEqual([]);
 });
 
-test("Settings says why the shop's details are needed, and bills on WhatsApp can be switched off", async ({ page }) => {
+test("Settings says why the shop's details are needed, and bills by SMS can be switched off", async ({ page }) => {
   await open(page);
   await page.locator('button[data-tab="shabd"]').click();
-  await expect(page.getByText("written at the end of every WhatsApp message and bill", { exact: false })).toBeVisible();
-  const bills = page.getByLabel("Send customers their bill on WhatsApp", { exact: false });
+  await expect(page.getByText("written at the end of every SMS and bill", { exact: false })).toBeVisible();
+  const bills = page.getByLabel("Send customers their bill by SMS", { exact: false });
   await expect(bills).toBeChecked();
 });
 

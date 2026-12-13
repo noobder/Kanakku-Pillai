@@ -26,7 +26,13 @@ def create_tables() -> None:
 # Columns added after the first release: (table, column, definition). Existing data is kept.
 ADDED_COLUMNS = [("items", "active", "BOOLEAN NOT NULL DEFAULT 1"),
                  ("items", "reorder_level", "FLOAT NOT NULL DEFAULT 0"),
-                 ("distributors", "upi_id", "VARCHAR NOT NULL DEFAULT ''")]
+                 ("distributors", "upi_id", "VARCHAR NOT NULL DEFAULT ''"),
+                 ("transactions", "lines", "JSON NOT NULL DEFAULT '[]'"),
+                 ("customer_orders", "customer_id", "INTEGER"),
+                 ("customer_orders", "pay_choice", "VARCHAR"),
+                 ("customer_orders", "paid", "BOOLEAN NOT NULL DEFAULT 0"),
+                 ("customer_orders", "lang", "VARCHAR NOT NULL DEFAULT 'en'"),
+                 ("customer_orders", "came_from", "VARCHAR NOT NULL DEFAULT ''")]
 # Tables of features that were removed: "shop words" (nicknames taught in Settings).
 REMOVED_TABLES = ["shop_words"]
 

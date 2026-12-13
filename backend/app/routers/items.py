@@ -112,6 +112,12 @@ def after_sale(session: Session, item: Item, qty: float) -> None:
         record(session, "stock_low", item=item.name, left=item.qty, unit=item.unit)
 
 
+def bought_line(item: Item, qty: float, amount: float) -> dict:
+    """One product of a credit entry, with the rate charged, kept on the entry itself."""
+    return {"item_id": item.id, "name": item.name, "qty": qty, "unit": item.unit,
+            "rate": round(amount / qty, 2) if qty else item.price, "amount": amount}
+
+
 class BillLine(BaseModel):
     item_id: int
     qty: float = Field(gt=0, le=100_000)
@@ -125,6 +131,7 @@ class BillIn(BaseModel):
     customer_name: str = Field(default="", max_length=60)  # a first-time customer
     customer_phone: str = Field(default="", max_length=25)
     phone_token: str = Field(default="", max_length=64)  # from /otp/verify
+    note: str = Field(default="", max_length=60)  # e.g. "Online order #4", kept on the sales and the credit entry
 
 
 @router.post("/bills", status_code=201)
@@ -144,7 +151,7 @@ def create_bill(body: BillIn, session: Session = Depends(get_session), lang: str
         if not customer:
             raise HTTPException(404, tr(lang, "customer_not_found"))
         khata_phone(session, customer, body.customer_phone, lang, body.phone_token)
-    total, parts, sold = 0.0, [], []
+    total, parts, sold, bought = 0.0, [], [], []
     for line in body.lines:
         item = session.get(Item, line.item_id)
         if not item or not item.active:
@@ -159,13 +166,17 @@ def create_bill(body: BillIn, session: Session = Depends(get_session), lang: str
             raise HTTPException(400, message)
         amount = round(qty * item.price, 2)
         session.add(Sale(item_id=item.id, qty=qty, amount=amount, mode=body.mode,
-                         note=f"Udhaar: {customer.name}" if customer else ""))
+                         note=f"Udhaar: {customer.name}" if customer else body.note))
         record(session, "sale", item=item.name, qty=qty, unit=item.unit, amount=amount, mode=body.mode)
         total = round(total + amount, 2)
         parts.append(f"{qty:g} {item.unit} {item.name}")
+        bought.append(bought_line(item, qty, amount))
         sold.append((item, qty))
     if customer:
-        session.add(Transaction(customer_id=customer.id, type="udhaar", amount=total, note=", ".join(parts)[:200]))
+        what = ", ".join(parts)
+        session.add(Transaction(customer_id=customer.id, type="udhaar", amount=total,
+                                note=(f"{body.note}: {what}" if body.note else what)[:200],
+                                lines=bought))
         record(session, "credit", customer=customer.name, amount=total)
     for item, qty in sold:
         after_sale(session, item, qty)
@@ -207,7 +218,8 @@ def create_sale(body: SaleIn, session: Session = Depends(get_session), lang: str
     session.add(sale)
     if customer:
         sale.note = f"Udhaar: {customer.name}"
-        session.add(Transaction(customer_id=customer.id, type="udhaar", amount=sale.amount, note=f"{qty:g} {item.unit} {item.name}"))
+        session.add(Transaction(customer_id=customer.id, type="udhaar", amount=sale.amount, note=f"{qty:g} {item.unit} {item.name}",
+                                lines=[bought_line(item, qty, sale.amount)]))
         record(session, "credit", customer=customer.name, amount=sale.amount)
     record(session, "sale", item=item.name, qty=qty, unit=item.unit, amount=sale.amount, mode=sale.mode)
     after_sale(session, item, qty)

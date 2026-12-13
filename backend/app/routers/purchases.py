@@ -315,6 +315,7 @@ class VendorBillIn(BaseModel):
     amount: Optional[float] = Field(default=None, gt=0, le=10_000_000, allow_inf_nan=False)  # else the lines' total
     add_stock: bool = True
     note: str = Field(default="", max_length=200)
+    paid: Optional[Literal["cash", "upi", "bank"]] = None  # paid on the spot: the payment is saved with the bill
 
 
 class VendorPaymentIn(BaseModel):
@@ -357,7 +358,8 @@ def supplier_account(supplier_id: int, session: Session = Depends(get_session), 
 @router.post("/suppliers/{supplier_id}/bills", status_code=201)
 def add_vendor_bill(supplier_id: int, body: VendorBillIn, session: Session = Depends(get_session),
                     lang: str = Depends(get_lang)):
-    """Goods bought from the vendor, not yet paid for. Products in the list go up in stock."""
+    """Goods bought from the vendor: on credit (the shop owes it), or paid on the spot (`paid`, saved as a payment
+    too). Products in the list go up in stock."""
     supplier = _supplier(session, supplier_id, lang)
     lines = []
     with _receiving:
@@ -379,6 +381,8 @@ def add_vendor_bill(supplier_id: int, body: VendorBillIn, session: Session = Dep
         if amount <= 0:
             raise HTTPException(400, tr(lang, "rates_missing"))
         add_entry(session, supplier, "bill", amount, lines=lines, note=body.note.strip())
+        if body.paid:
+            add_entry(session, supplier, "payment", amount, mode=body.paid, note=tr(lang, "paid_with_bill"))
         session.commit()
     return supplier_account(supplier_id, session, lang)
 

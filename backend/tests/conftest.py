@@ -34,6 +34,13 @@ from app.routers.auth import _failures  # noqa: E402
 from sqlmodel import delete  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_sms(monkeypatch):
+    """No test sends a real SMS or reaches the phone simulator unless it sets that up itself."""
+    for name in ("SMS_SIMULATOR_URL", "TWILIO_FROM", "FAST2SMS_API_KEY", "PORTAL_UPI_DEMO"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture()
 def session():
     create_tables()

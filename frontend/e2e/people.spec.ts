@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
     if (!localStorage.getItem("kp-lang")) localStorage.setItem("kp-lang", "en");
   });
   await page.goto("/");
-  await expect(page.getByText("Recent entries")).toBeVisible();
+  await expect(page.getByTestId("stock-glance")).toBeVisible();
 });
 
 async function say(page: Page, text: string) {

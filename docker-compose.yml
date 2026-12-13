@@ -3,7 +3,7 @@ name: kanakku-pillai
 services:
   backend:
     build: ./backend
-    # Localhost only: the app has no login.
+    # Localhost only.
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
@@ -19,6 +19,9 @@ services:
       SEED_DEMO: ${SEED_DEMO:-0}
       # The shop's own web address(es), comma separated, when it is not opened on this computer.
       APP_ORIGINS: ${APP_ORIGINS:-}
+      # SMS to customers go to the phone simulator (the `phone` service below). For a real shop with an SMS
+      # service in backend/.env, start with SMS_SIMULATOR_URL= (empty) so real SMS are sent instead.
+      SMS_SIMULATOR_URL: ${SMS_SIMULATOR_URL-http://phone:8090/sms}
     volumes:
       - dukaan-data:/data
     healthcheck:
@@ -39,6 +42,19 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    restart: unless-stopped
+
+  # A simulated customer phone on its own network address, which is also the SMS service in the demo.
+  # Open http://localhost:5180. See phone/README.md.
+  phone:
+    build: ./phone
+    ports:
+      - "127.0.0.1:5180:8090"
+    environment:
+      BACKEND_URL: http://backend:8000
+      FRONTEND_URL: http://frontend:80
+    depends_on:
+      - frontend
     restart: unless-stopped
 
 volumes:

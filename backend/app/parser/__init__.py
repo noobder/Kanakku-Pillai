@@ -50,6 +50,11 @@ def resolve(intent: Intent, context: ShopContext) -> Intent:
             if intent.unit == "g" and item.unit == "kg" and intent.qty:
                 intent.qty, intent.unit = intent.qty / 1000, "kg"
     for line in intent.items:
+        if intent.type == "add_product":  # new products: only an exact name is "already there"
+            same = next((i for i in context.items if normalize(i.name) == normalize(line.item)), None)
+            if same:
+                line.item, line.item_id = same.name, same.id
+            continue
         item = match_item(line.item, context)
         if item:
             line.item, line.item_id = item.name, item.id

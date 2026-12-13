@@ -5,7 +5,16 @@ import { setToken, token } from "./session";
 import { languageInfo, storedLanguage, STRINGS } from "./i18n";
 import { passFor, usedPass, type CodeSent } from "./otp";
 
-const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+/** Where the API is. Built for this computer (localhost), but opened from elsewhere - a phone that scanned the
+ * shop's QR code, through a tunnel or the shop's own address - the same site forwards /api to it (nginx.conf). */
+export function apiBase(configured = import.meta.env.VITE_API_URL ?? "http://localhost:8000", here: Location | undefined = globalThis.location): string {
+  const base = configured.replace(/\/$/, "");
+  const local = (host: string) => host === "localhost" || host === "127.0.0.1";
+  if (here && /^https?:$/.test(here.protocol) && !local(here.hostname) && local(new URL(base).hostname)) return `${here.origin}/api`;
+  return base;
+}
+
+const BASE_URL = apiBase();
 
 export type IntentType =
    | "bill"
@@ -19,6 +28,8 @@ export interface OrderLineIntent {
   qty: number;
   unit: string | null;
   item_id: number | null;
+  price?: number | null; // add_product
+  warn_below?: number | null; // add_product
 }
 
 export interface ChatLine {
@@ -46,7 +57,8 @@ export interface Intent {
   page?: string | null;
   phone?: string | null;
   bill_op?: "add" | "remove" | "set" | "read" | "done" | "pay" | "account" | "clear" | null;
-  mode?: "cash" | "upi" | null;
+  mode?: "cash" | "upi" | "credit" | null; // credit: supplier_bill paid later
+  warn_below?: number | null; // add_product: warn when stock falls to this
   notify?: boolean | null;
   chart?: string | null;
   period?: string | null; // show: "YYYY-MM" or "YYYY-MM-DD/YYYY-MM-DD"
@@ -264,8 +276,8 @@ export interface PurchaseChange {
   paid?: boolean;
 }
 
-export interface Shop { shop_name: string; owner_name: string; owner_phone: string; bot_name: string; auto_bill: boolean; whatsapp_auto: boolean }
-export interface MessageResult { sent: boolean; problem: string | null; text: string; whatsapp_url: string }
+export interface Shop { shop_name: string; owner_name: string; owner_phone: string; bot_name: string; auto_bill: boolean; sms_auto: boolean; sms_by: string }
+export interface MessageResult { sent: boolean; problem: string | null; text: string; channel: "sms"; link: string }
 export interface Headline { headline: string; source: string; published: string }
 export const CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"] as const;
 export type ChartName = (typeof CHARTS)[number];
@@ -369,6 +381,18 @@ async function request<T>(path: string, method = "GET", body?: unknown, extra: R
 
 export const apiBaseUrl = BASE_URL;
 
+export interface OnlineOrderLine { item_id: number; name: string; qty: number; unit: string; rate: number; amount: number }
+export interface OnlineOrder {
+  id: number; name: string; phone: string; lines: OnlineOrderLine[]; total: number; pickup: boolean; address: string; note: string;
+  status: "new" | "accepted" | "ready" | "completed" | "cancelled"; pay_mode: "cash" | "upi" | "credit" | null; reason: string;
+  pay_choice: "cash" | "upi" | "credit" | null; paid: boolean; customer_id: number | null; came_from: string;
+  handled_by: string; created_at: string; updated_at: string; count: number;
+}
+export interface Reminders {
+  remind_amount: number; remind_days: number; remind_gap: number; remind_auto: boolean; sms_auto: boolean;
+  due: { customer_id: number; name: string; balance: number; days: number; has_phone: boolean; last_reminded: string | null; why: "amount" | "days" }[];
+}
+
 export const exportPath = (lang: string, customerId?: number) =>
   `/export/customers${customerId === undefined ? "" : `/${customerId}`}.xlsx?lang=${lang}`;
 
@@ -391,7 +415,7 @@ export async function downloadFile(path: string): Promise<void> {
 export const api = {
   suppliers: () => request<Supplier[]>("/suppliers"),
   vendorAccount: (id: number) => request<VendorAccount>(`/suppliers/${id}/account`),
-  addVendorBill: (id: number, body: { lines: { item_id?: number; name?: string; qty: number; unit?: string; rate?: number }[]; amount?: number; add_stock?: boolean; note?: string }) =>
+  addVendorBill: (id: number, body: { lines: { item_id?: number; name?: string; qty: number; unit?: string; rate?: number }[]; amount?: number; add_stock?: boolean; note?: string; paid?: "cash" | "upi" | "bank" }) =>
     request<VendorAccount>(`/suppliers/${id}/bills`, "POST", body),
   payVendor: (id: number, body: { amount: number; mode: "cash" | "upi" | "bank"; note?: string }) =>
     request<VendorAccount>(`/suppliers/${id}/payments`, "POST", body),
@@ -417,6 +441,15 @@ export const api = {
   addNote: (text: string) => request<Note>("/notes", "POST", { text }),
   finishNote: (id: number) => request<Note>(`/notes/${id}/done`, "POST"),
   activity: () => request<ActivityEntry[]>("/activity"),
+  onlineOrders: (customerId?: number) => request<OnlineOrder[]>(customerId === undefined ? "/customer-orders" : `/customer-orders?customer_id=${customerId}`),
+  onlineStep: (id: number, step: "accept" | "ready" | "cancel" | "complete", body?: { mode?: "cash" | "upi" | "credit"; reason?: string }) =>
+    request<OnlineOrder>(`/customer-orders/${id}/${step}`, "POST", body ?? (step === "cancel" ? {} : undefined)),
+  portalLink: () => request<{ url: string }>("/portal-link"),
+  setPortalLink: (url: string) => request<{ url: string }>("/portal-link", "PUT", { url }),
+  reminders: () => request<Reminders>("/reminders"),
+  saveReminders: (body: { remind_amount: number; remind_days: number; remind_gap: number; remind_auto: boolean }) => request<Reminders>("/reminders/settings", "PUT", body),
+  sendReminders: (customer_ids: number[] = []) =>
+    request<{ results: { name: string; sent: boolean; problem: string | null; link?: string }[] }>("/reminders/send", "POST", { customer_ids }),
   createItem: (body: ProductFields) => request<Item>("/items", "POST", body),
   updateItem: (id: number, body: ProductFields) => request<Item>(`/items/${id}`, "PATCH", body),
   importItems: (file: File, commit: boolean) => {
@@ -463,7 +496,7 @@ export const api = {
   reset: () => request<{ ok: boolean }>("/reset", "POST"),
   shop: () => request<Shop>("/shop"),
   names: (lang: string) => request<{ forms: Record<string, string>; pending: boolean }>(`/names?lang=${lang}`),
-  saveShop: (body: Omit<Shop, "whatsapp_auto">) => request<Shop>("/shop", "PUT", body),
+  saveShop: (body: Omit<Shop, "sms_auto" | "sms_by">) => request<Shop>("/shop", "PUT", body),
   message: (customerId: number, kind: "balance" | "discount" | "statement" = "balance", amount = 0) =>
     request<MessageResult>(`/customers/${customerId}/message`, "POST", { kind, amount }),
   billMessage: (customerId: number, lines: { item_id: number; qty: number; unit: string; amount?: number }[], mode: "credit" | "cash" | "upi") =>

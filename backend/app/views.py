@@ -15,7 +15,7 @@ from typing import Optional
 from sqlmodel import Session, select
 
 from .parser.base import VIEWS
-from .models import Activity, Customer, Distributor, Item, Note, Purchase, Sale, Transaction, User
+from .models import Activity, Customer, Distributor, Item, Note, Order, Purchase, Sale, Transaction, User
 from .routers.customers import balance_of
 from .routers.items import item_out
 
@@ -291,20 +291,29 @@ def notes(session: Session, params: dict) -> dict:
 
 
 def orders(session: Session, params: dict) -> dict:
+    """Every order to a vendor: restock orders, and orders sent on WhatsApp ("place an order")."""
     suppliers = {d.id: d.name for d in session.exec(select(Distributor)).all()}
     found = sorted(session.exec(select(Purchase)).all(), key=lambda p: p.created_at, reverse=True)
+    sent = session.exec(select(Order)).all()
     value = lambda p: sum((line.get("rate") or 0) * (line.get("qty") or 0) for line in p.lines)
-    open_ = [p for p in found if p.status not in ("received", "cancelled")]
+    open_ = [p for p in found if p.status not in ("received", "cancelled")] + [o for o in sent if o.status != "Delivered"]
+    what = lambda lines: ", ".join(f"{line.get('name', '?')} {line.get('qty', 0):g} {line.get('unit') or ''}".strip()
+                                   for line in lines)[:120]
+    rows = [{"when": p.created_at, "date": p.created_at.date().isoformat(), "supplier": suppliers.get(p.distributor_id, "?"),
+             "status": p.status, "lines": what(p.lines), "value": _money(value(p)), "paid": p.paid} for p in found]
+    rows += [{"when": o.created_at, "date": o.created_at.date().isoformat(), "supplier": suppliers.get(o.distributor_id, "?"),
+              "status": o.status.lower(), "lines": what(o.lines), "value": 0, "paid": False} for o in sent]
+    rows.sort(key=lambda r: r["when"], reverse=True)
+    for row in rows:
+        row.pop("when")
     return {
         "period": None,
-        "stats": [_stat("orders", len(found), money=False), _stat("open_orders", len(open_), money=False),
+        "stats": [_stat("orders", len(rows), money=False), _stat("open_orders", len(open_), money=False),
                   _stat("unpaid", sum(value(p) for p in found if not p.paid and p.status == "received"))],
         "chart": None,
         "columns": [{"key": "date"}, {"key": "supplier"}, {"key": "status"}, {"key": "lines"},
                     {"key": "value", "money": True}, {"key": "paid"}],
-        "rows": [{"date": p.created_at.date().isoformat(), "supplier": suppliers.get(p.distributor_id, "?"),
-                  "status": p.status, "lines": len(p.lines), "value": _money(value(p)), "paid": p.paid}
-                 for p in found[:MAX_ROWS]],
+        "rows": rows[:MAX_ROWS],
     }
 
 

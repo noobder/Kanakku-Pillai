@@ -52,7 +52,10 @@ type:
 - place_order: the SHOP wants goods ordered from a distributor or supplier, including "we are running out of X, get 2 cases".
 - daily_summary: asks about today's business: sales, earnings, collections, total credit.
 - confirm / cancel: only a plain yes or no answer to a question, such as "haan", "go ahead", "ஆமா", "leave it".
-- add_product: put a new product in the shop's list. item = its name, price = selling price, qty = stock now.
+- add_product: put a new product in the shop's list. item = its name, price = selling price, qty = stock now,
+  warn_below = the stock level at which to warn the owner ONLY if the owner said one ("no need" = 0); null when
+  not said, never 0 by default (the app then asks). SEVERAL new products in one
+  sentence: items = every product, each with item, qty, unit, price and warn_below, so the owner confirms once.
 - add_stock: new stock of a product has arrived or was bought. "50 Maggi aaya", "add 10 kilo sugar to stock".
 - set_stock: correct how much there is. "Maggi stock is 40 now".
 - set_price: change a selling price. "Maggi is 15 rupees from today". Put the money in `price`, not amount.
@@ -63,9 +66,10 @@ type:
 - add_supplier: add a salesperson, supplier, distributor or agent the SHOP buys from. customer = their name,
   phone = their number, items = the products they supply (qty 1). "add salesman Kumar 9876543210 for Maggi and Atta".
   Also to add products to a salesperson who is already saved.
-- supplier_bill: the SHOP bought goods from a vendor or salesperson and owes them for it. customer = the vendor,
-  items = what was bought with qty and unit, amount = the bill's total in rupees. "Raju se 10 kilo cheeni 400 mein
-  liya, baad mein dena hai". The goods are added to stock.
+- supplier_bill: goods came from a vendor or salesperson (bought from them). customer = the vendor, items = what was
+  bought with qty and unit, amount = the bill's total in rupees, mode = "credit" if the shop pays later, "cash" or
+  "upi" if it paid now, null if not said (the app then asks). "Raju se 10 kilo cheeni 400 mein liya, baad mein dena
+  hai" is credit. The goods are added to stock.
 - pay_supplier: the SHOP paid money to a vendor or salesperson. customer = the vendor, amount, mode cash or upi.
   "paid Raju 500", "Agarwal ko 2000 de diye".
 - leave_note: leave a message for the owner or admin ("tell the owner the milk man did not come"). note = the
@@ -119,8 +123,9 @@ def _nullable(kind: str) -> dict:
 
 _LINE = {
     "type": "object",
-    "properties": {"item": {"type": "string"}, "qty": {"type": "number"}, "unit": _nullable("string")},
-    "required": ["item", "qty", "unit"],
+    "properties": {"item": {"type": "string"}, "qty": {"type": "number"}, "unit": _nullable("string"),
+                   "price": _nullable("number"), "warn_below": _nullable("number")},
+    "required": ["item", "qty", "unit", "price", "warn_below"],
 }
 SCHEMA = {
     "type": "object",
@@ -132,6 +137,7 @@ SCHEMA = {
         "unit": _nullable("string"),
         "amount": _nullable("number"),
         "price": _nullable("number"),
+        "warn_below": _nullable("number"),
         "note": _nullable("string"),
         "page": _nullable("string"),
         "phone": _nullable("string"),
@@ -144,7 +150,7 @@ SCHEMA = {
         "confidence": {"type": "number"},
         "reply": _nullable("string"),
     },
-    "required": ["type", "customer", "item", "qty", "unit", "amount", "price", "note", "page", "phone", "bill_op", "mode", "notify", "chart", "period", "items", "confidence", "reply"],
+    "required": ["type", "customer", "item", "qty", "unit", "amount", "price", "warn_below", "note", "page", "phone", "bill_op", "mode", "notify", "chart", "period", "items", "confidence", "reply"],
 }
 
 
@@ -160,6 +166,8 @@ class _Line(BaseModel):
     item: str
     qty: float = 1
     unit: Optional[str] = None
+    price: Optional[float] = None
+    warn_below: Optional[float] = None
 
 
 class _Result(BaseModel):
@@ -170,6 +178,7 @@ class _Result(BaseModel):
     unit: Optional[str] = None
     amount: Optional[float] = None
     price: Optional[float] = None
+    warn_below: Optional[float] = None
     note: str | None = None
     page: str | None = None
     phone: str | None = None
@@ -342,8 +351,16 @@ class GeminiParser(Parser):
         if result.type in CHANGES_DATA and confidence < MIN_CONFIDENCE:
             return Intent(parser="llm", confidence=confidence, reply=reply)
         unit = result.unit if result.unit in UNITS else None
-        lines = [OrderLine(item=line.item, qty=line.qty, unit=line.unit if line.unit in UNITS else None)
-                 for line in result.items if line.item and _positive(line.qty)]
+        level = lambda v: float(v) if isinstance(v, (int, float)) and 0 <= v <= 1_000_000 else None
+        new = result.type == "add_product"
+        lines = [OrderLine(item=line.item, qty=line.qty if _positive(line.qty) else 0, unit=line.unit if line.unit in UNITS else None,
+                           price=_positive(line.price) if new else None, warn_below=level(line.warn_below) if new else None)
+                 for line in result.items if line.item and (_positive(line.qty) or new)]
+        if new and len(lines) == 1 and not result.item:  # one product sent as a list
+            only = lines.pop()
+            result.item, result.qty, result.unit = only.item, only.qty or None, only.unit
+            result.price = result.price or only.price
+            result.warn_below = result.warn_below if result.warn_below is not None else only.warn_below
         return Intent(
             type=result.type, customer=result.customer or None, item=result.item or None,
             qty=0.0 if result.type == "set_stock" and result.qty == 0 else _positive(result.qty), unit=unit, amount=_positive(result.amount), price=_positive(result.price),
@@ -354,8 +371,9 @@ class GeminiParser(Parser):
             period=(result.period or "").strip()[:21] or None if result.type == "show" else None,
             page=page_id(result.page) if result.type == "open_page" else None,
             phone=(result.phone or "").strip()[:25] or None,
-            items=lines if result.type in ("place_order", "bill", "add_supplier", "supplier_bill") else [], confidence=confidence, parser="llm",
+            items=lines if result.type in ("place_order", "bill", "add_supplier", "supplier_bill", "add_product") else [],
+            confidence=confidence, parser="llm", warn_below=level(result.warn_below) if new else None,
             bill_op=result.bill_op if result.type == "bill" and result.bill_op in BILL_OPS else None,
-            mode=result.mode if result.mode in ("cash", "upi") else None,
+            mode=result.mode if result.mode in ("cash", "upi") or (result.type == "supplier_bill" and result.mode == "credit") else None,
             reply=reply if result.type == "unknown" else None,
         )
