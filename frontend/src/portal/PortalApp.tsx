@@ -4,9 +4,10 @@
 import { Check, ChevronLeft, LoaderCircle, LogOut, Mic, MicOff, Minus, PackageCheck, Plus, Search, SendHorizontal, ShoppingBag, Store, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { inr, num } from "../lib/format";
-import { portal, portalLang, PortalError, portalToken, setPortalLang, setPortalToken, type Account, type CartLine, type CustomerOrder, type PayMode, type PortalItem, type ShopInfo } from "./portalApi";
+import { liveUrl, portal, portalLang, PortalError, portalToken, setPortalLang, setPortalToken, type Account, type CartLine, type CustomerOrder, type PayMode, type PortalItem, type ShopInfo } from "./portalApi";
 import { PORTAL_STRINGS, type PortalLang, type PortalStrings } from "./strings";
 import { canRecord, VoiceRecorder } from "./voice";
+import { liveSupported, startConversation, type Conversation, type LiveState } from "../lib/live";
 
 // ---------------------------------------------------------------- voice in (the browser's recogniser) and out
 interface Recogniser {
@@ -150,9 +151,126 @@ function SignIn({ t, onDone }: { t: PortalStrings; onDone: (me: { name: string; 
 }
 
 // ---------------------------------------------------------------- ordering and following orders
+// ---------------------------------------------------------------- talking with the assistant (Gemini Live)
+type VoiceLine = { who: "you" | "ai"; text: string };
+interface Voice {
+  available: boolean; active: boolean; state: LiveState; lines: VoiceLine[]; partial: VoiceLine | null; card: string | null;
+  problem: string; toggle: () => void; tap: (yes: boolean) => void; tell: (message: string) => void;
+}
+
+function useVoice(t: PortalStrings, ai: boolean, cart: CartLine[], on: { cart: (c: CartLine[]) => void; placed: () => void; upi: (order: number) => void }): Voice {
+  const [state, setState] = useState<LiveState>("ended");
+  const [lines, setLines] = useState<VoiceLine[]>([]);
+  const [partial, setPartial] = useState<VoiceLine | null>(null);
+  const [card, setCard] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
+  const conversation = useRef<Conversation | null>(null);
+  const cartNow = useRef(cart);
+  const handlers = useRef(on);
+  handlers.current = on;
+  const active = state !== "ended";
+
+  useEffect(() => {
+    // + and - on the screen: the assistant keeps the same cart
+    if (cartNow.current !== cart && active) conversation.current?.send({ type: "cart", lines: cart.map((l) => ({ item_id: l.item_id, qty: l.qty })) });
+    cartNow.current = cart;
+  }, [cart, active]);
+  useEffect(() => () => conversation.current?.stop(), []);
+
+  const start = () => {
+    setProblem("");
+    setLines([]);
+    setCard(null);
+    globalThis.speechSynthesis?.cancel();
+    conversation.current = startConversation("", t.speech, {
+      onState: (next) => setState(next),
+      onTranscript: (who, text) => setPartial((old) => (old && old.who === who ? { who, text: old.text + text } : { who, text })),
+      onTurnEnd: () => undefined,
+      onFinal: (who, text) => {
+        setPartial(null);
+        setLines((old) => [...old.slice(-5), { who, text }]);
+      },
+      onProposal: async () => ({ status: "failed", message: "" }),
+      onConfirm: async () => ({ status: "failed", message: "" }),
+      onCancel: () => undefined,
+      onProblem: (code) => {
+        if (code === "mic") setProblem(t.noMic);
+        else if (code !== "idle" && code !== "ended") setProblem(t.voiceProblem);
+      },
+      onEvent: (message) => {
+        if (message.type === "cart") handlers.current.cart(message.cart as CartLine[]);
+        else if (message.type === "card") setCard(String(message.text));
+        else if (message.type === "card_closed") setCard(null);
+        else if (message.type === "done") {
+          setCard(null);
+          if (message.ok && message.kind === "place") handlers.current.placed();
+        } else if (message.type === "upi") handlers.current.upi(Number(message.order));
+      },
+    }, undefined, 120_000, { url: liveUrl(), start: { token: portalToken(), cart: cartNow.current.map((l) => ({ item_id: l.item_id, qty: l.qty })) } });
+  };
+
+  return {
+    available: ai && liveSupported(), active, state, lines, partial, card, problem,
+    toggle: () => (active ? conversation.current?.stop() : start()),
+    tap: (yes) => {
+      setCard(null);
+      conversation.current?.send({ type: "tap", yes });
+    },
+    tell: (message) => conversation.current?.decided(message),
+  };
+}
+
+function VoiceBar({ t, voice }: { t: PortalStrings; voice: Voice }) {
+  if (!voice.available) return null;
+  if (!voice.active) {
+    return (
+      <div className="mb-4">
+        <button type="button" onClick={voice.toggle} data-testid="portal-talk" className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#fbbf24] px-4 text-lg font-extrabold text-slate-900 shadow-md">
+          <Mic className="size-6" />{t.talk}
+        </button>
+        <p className="mt-1 text-center text-sm text-slate-600">{t.talkHint}</p>
+        {voice.problem && <p role="alert" className="mt-2 rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">{voice.problem}</p>}
+      </div>
+    );
+  }
+  const shown = voice.partial ? [...voice.lines, voice.partial] : voice.lines;
+  return (
+    <section aria-label={t.talk} data-testid="portal-voice" className="rise mb-4 rounded-3xl border-2 border-brand bg-white p-4 shadow-sm">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p role="status" className="flex items-center gap-2 font-bold text-brand-dark">
+          <span className={`relative flex size-3 rounded-full ${voice.state === "speaking" ? "bg-green-600" : "bg-red-600"}`}>{voice.state === "listening" && <span className="mic-ring absolute inset-0 rounded-full bg-red-600" />}</span>
+          {t.voiceStates[voice.state]}
+        </p>
+        <button type="button" onClick={voice.toggle} className="flex min-h-11 items-center gap-1 rounded-xl border border-slate-300 px-3 text-sm font-bold text-slate-700"><MicOff className="size-4" />{t.endTalk}</button>
+      </div>
+      <div role="log" aria-live="polite" className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+        {shown.map((line, i) => (
+          <p key={i} className={`max-w-[88%] rounded-2xl px-3 py-2 text-sm ${line.who === "you" ? "self-end bg-slate-100" : "self-start border border-slate-200 bg-white font-medium"}`}>{line.text}</p>
+        ))}
+      </div>
+      {voice.card && (
+        <div data-testid="portal-voice-card" className="mt-3 rounded-2xl bg-amber-50 p-3">
+          <p className="font-bold text-amber-900">{voice.card}</p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => voice.tap(true)} className={primary}><Check className="size-5" />{t.yes}</button>
+            <button type="button" onClick={() => voice.tap(false)} className="min-h-12 rounded-xl border-2 border-slate-300 font-bold text-slate-700">{t.no}</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Shop({ t, me, shop, onSignOut }: { t: PortalStrings; me: { name: string; phone: string }; shop: ShopInfo; onSignOut: () => void }) {
   const [tab, setTab] = useState<"order" | "orders" | "account">("order");
   const [notice, setNotice] = useState("");
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [upiFor, setUpiFor] = useState<number | null>(null);
+  const voice = useVoice(t, shop.ai, cart, {
+    cart: setCart,
+    placed: () => { setCart([]); setNotice(t.placed); setTab("orders"); },
+    upi: (order) => { setUpiFor(order); setTab("orders"); },
+  });
   return (
     <>
       <div className="mb-4 grid grid-cols-[1fr_auto] gap-1 rounded-xl bg-slate-100 p-1">
@@ -165,16 +283,18 @@ function Shop({ t, me, shop, onSignOut }: { t: PortalStrings; me: { name: string
         </div>
         <button type="button" onClick={onSignOut} aria-label={t.signOut} title={t.signOut} className="flex min-h-11 w-11 items-center justify-center rounded-lg text-slate-600"><LogOut className="size-5" /></button>
       </div>
+      <VoiceBar t={t} voice={voice} />
       {notice && <p role="status" className="rise mb-4 flex items-start gap-2 rounded-2xl bg-green-50 p-4 font-semibold text-green-700"><PackageCheck className="mt-0.5 size-5 shrink-0" />{notice}</p>}
-      {tab === "order" ? <Ordering t={t} me={me} ai={shop.ai} onPlaced={() => { setNotice(t.placed); setTab("orders"); }} />
-        : tab === "orders" ? <Orders t={t} shop={shop} /> : <AccountView t={t} />}
+      {tab === "order" ? <Ordering t={t} me={me} ai={shop.ai} cart={cart} setCart={setCart} voice={voice} onPlaced={() => { setNotice(t.placed); setTab("orders"); }} />
+        : tab === "orders" ? <Orders t={t} shop={shop} upiFor={upiFor} onPaid={(id, mode) => { if (voice.active) voice.tell(`The customer chose ${mode} for order #${id} on the screen.`); }} /> : <AccountView t={t} />}
     </>
   );
 }
 
-function Ordering({ t, me, ai, onPlaced }: { t: PortalStrings; me: { name: string }; ai: boolean; onPlaced: () => void }) {
+function Ordering({ t, me, ai, cart, setCart, voice, onPlaced }: {
+  t: PortalStrings; me: { name: string }; ai: boolean; cart: CartLine[]; setCart: (update: CartLine[] | ((old: CartLine[]) => CartLine[])) => void; voice: Voice; onPlaced: () => void;
+}) {
   const [items, setItems] = useState<PortalItem[]>([]);
-  const [cart, setCart] = useState<CartLine[]>([]);
   const [said, setSaid] = useState<{ who: "you" | "ai"; text: string }[]>([{ who: "ai", text: t.hello(me.name) }]);
   const history = useRef<{ said: string; replied: string }[]>([]);
   const [typed, setTyped] = useState("");
@@ -251,6 +371,7 @@ function Ordering({ t, me, ai, onPlaced }: { t: PortalStrings; me: { name: strin
   };
 
   const listen = () => {
+    if (voice.available) return voice.toggle(); // a spoken conversation with Gemini Live
     if (listening) return recorder.current ? recorder.current.stop() : recogniser.current?.stop();
     if (busy) return;
     if (ai && canRecord()) return void listenWithGemini();
@@ -304,7 +425,7 @@ function Ordering({ t, me, ai, onPlaced }: { t: PortalStrings; me: { name: strin
           {busy && <p className="flex items-center gap-2 self-start text-slate-600"><LoaderCircle className="size-4 animate-spin" />{t.thinking}</p>}
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={listen} aria-pressed={listening} aria-label={listening ? t.listening : t.speak} className={`relative flex size-14 shrink-0 items-center justify-center rounded-full shadow-md ${listening ? "bg-red-600 text-white" : "bg-[#fbbf24] text-slate-900"}`}>
+          <button type="button" onClick={listen} aria-pressed={listening || voice.active} aria-label={listening ? t.listening : t.speak} className={`relative flex size-14 shrink-0 items-center justify-center rounded-full shadow-md ${listening ? "bg-red-600 text-white" : "bg-[#fbbf24] text-slate-900"}`}>
             {listening && <span className="mic-ring absolute inset-0 rounded-full bg-red-600" />}
             {listening ? <MicOff className="relative size-6" /> : <Mic className="relative size-6" />}
           </button>
@@ -415,7 +536,7 @@ function Review({ t, cart, total, unitOf, onBack, onPlaced }: { t: PortalStrings
 
 const STEPS = ["new", "accepted", "ready", "completed"] as const;
 
-function Orders({ t, shop }: { t: PortalStrings; shop: ShopInfo }) {
+function Orders({ t, shop, upiFor, onPaid }: { t: PortalStrings; shop: ShopInfo; upiFor: number | null; onPaid: (id: number, mode: PayMode) => void }) {
   const [orders, setOrders] = useState<CustomerOrder[] | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(() => portal.orders().then((o) => { setOrders(o); setError(""); }, () => setError(t.problem)), [t]);
@@ -450,7 +571,7 @@ function Orders({ t, shop }: { t: PortalStrings; shop: ShopInfo }) {
                 ))}
               </ol>
             )}
-            {(order.status === "accepted" || order.status === "ready") && !order.paid && <PayChoice t={t} order={order} shop={shop} onDone={load} />}
+            {(order.status === "accepted" || order.status === "ready") && !order.paid && <PayChoice t={t} order={order} shop={shop} openUpi={upiFor === order.id} onDone={(mode) => { onPaid(order.id, mode); void load(); }} />}
             {order.paid && order.status !== "completed" && order.pay_mode && (
               <p data-testid="portal-paid" className="mt-3 flex items-center gap-2 rounded-xl bg-green-50 p-3 font-semibold text-green-700"><Check className="size-5" />{t.paid[order.pay_mode]}</p>
             )}
@@ -468,8 +589,11 @@ function Orders({ t, shop }: { t: PortalStrings; shop: ShopInfo }) {
 }
 
 // ---------------------------------------------------------------- choosing how to pay, after the shop accepts
-function PayChoice({ t, order, shop, onDone }: { t: PortalStrings; order: CustomerOrder; shop: ShopInfo; onDone: () => void }) {
-  const [step, setStep] = useState<"choose" | "upi" | "credit">("choose");
+function PayChoice({ t, order, shop, openUpi, onDone }: { t: PortalStrings; order: CustomerOrder; shop: ShopInfo; openUpi: boolean; onDone: (mode: PayMode) => void }) {
+  const [step, setStep] = useState<"choose" | "upi" | "credit">(openUpi && shop.upi_here ? "upi" : "choose");
+  useEffect(() => {
+    if (openUpi && shop.upi_here) setStep("upi"); // the assistant was asked to pay by UPI: the PIN goes in here
+  }, [openUpi, shop.upi_here]);
   const [changing, setChanging] = useState(false);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -482,7 +606,7 @@ function PayChoice({ t, order, shop, onDone }: { t: PortalStrings; order: Custom
       await portal.pay(order.id, mode);
       setStep("choose");
       setChanging(false);
-      onDone();
+      onDone(mode);
     } catch (reason) {
       setError(reason instanceof PortalError && reason.message !== "offline" ? reason.message : t.problem);
     } finally {

@@ -482,6 +482,11 @@ class Relay:
                     await self.google.send(json.dumps({"realtimeInput": {"text": words}}))
             elif kind == "stop":
                 return
+            else:
+                await self.on_message(kind, data)
+
+    async def on_message(self, kind, data: dict) -> None:
+        """Other messages from the browser, for relays that add their own (the customer's ordering page)."""
 
     # ---- Gemini -> browser
     async def from_google(self) -> None:

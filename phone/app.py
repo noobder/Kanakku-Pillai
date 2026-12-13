@@ -17,8 +17,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
+import asyncio
+
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+import websockets
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -116,6 +119,42 @@ async def forward(request: Request, url: str) -> Response:
 
 
 METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+
+@app.websocket("/api/portal/live")
+async def shop_voice(browser: WebSocket):
+    """The ordering page's voice conversation, passed through to the shop's backend from this phone's address."""
+    await browser.accept()
+    url = BACKEND.replace("http", "ws", 1) + "/portal/live"
+    try:
+        async with websockets.connect(url, max_size=None, open_timeout=8) as shop:
+            async def up():
+                while True:
+                    message = await browser.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return
+                    if message.get("bytes") is not None:
+                        await shop.send(message["bytes"])
+                    elif message.get("text") is not None:
+                        await shop.send(message["text"])
+
+            async def down():
+                async for message in shop:
+                    if isinstance(message, bytes):
+                        await browser.send_bytes(message)
+                    else:
+                        await browser.send_text(message)
+
+            sides = [asyncio.create_task(up()), asyncio.create_task(down())]
+            await asyncio.wait(sides, return_when=asyncio.FIRST_COMPLETED)
+            for side in sides:
+                side.cancel()
+    except (OSError, websockets.WebSocketException, WebSocketDisconnect):
+        pass
+    try:
+        await browser.close()
+    except RuntimeError:
+        pass
 
 
 @app.api_route("/api/{path:path}", methods=METHODS)

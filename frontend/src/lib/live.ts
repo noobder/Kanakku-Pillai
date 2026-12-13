@@ -32,7 +32,12 @@ export interface LiveHandlers {
   /** Practice call only: the salesperson stated a rate, or the call finished. */
   onRate?: (itemId: number, rate: number, note: string) => void;
   onCallEnded?: (agreed: boolean, summary: string) => void;
+  /** Messages of other conversations (the customer's ordering page: cart, cards, done). */
+  onEvent?: (message: { type: string; [key: string]: unknown }) => void;
 }
+
+/** Another conversation than the owner's: its address and first message (the customer's ordering page). */
+export interface LiveTarget { url: string; start: Record<string, unknown> }
 
 export interface Conversation {
   stop: () => void;
@@ -40,6 +45,8 @@ export interface Conversation {
   decided: (message: string) => void;
   /** Words already heard with the wake word ("Kanakku, add 50 to Ramesh"): sent as soon as Gemini is ready. */
   said: (text: string) => void;
+  /** Any other message for the server (the ordering page: a tapped Yes, the cart changed by hand). */
+  send: (message: object) => void;
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -67,6 +74,7 @@ export function startConversation(
   handlers: LiveHandlers,
   call?: { purchase_id: number; purpose: "rates" | "confirm" },
   idleMs = IDLE_MS,
+  target?: LiveTarget,
 ): Conversation {
   let socket: WebSocket | undefined;
   let stream: MediaStream | undefined;
@@ -246,6 +254,8 @@ export function startConversation(
       case "error":
         finish(message.code);
         break;
+      default:
+        handlers.onEvent?.(message);
     }
   }
 
@@ -273,9 +283,9 @@ export function startConversation(
       return finish("mic");
     }
     if (over) return;
-    socket = new WebSocket(`${apiBaseUrl.replace(/^http/, "ws")}/live`);
+    socket = new WebSocket(target?.url ?? `${apiBaseUrl.replace(/^http/, "ws")}/live`);
     socket.binaryType = "arraybuffer";
-    socket.onopen = () => send({ type: "start", key, language, token: token(), ...(call && { call }) });
+    socket.onopen = () => send(target ? { type: "start", language, ...target.start } : { type: "start", key, language, token: token(), ...(call && { call }) });
     socket.onmessage = (event) => void receive(event);
     socket.onerror = () => finish("unavailable");
     socket.onclose = () => finish("ended");
@@ -289,5 +299,6 @@ export function startConversation(
     },
     decided: (message) => void send({ type: "decided", message }),
     said: (text) => (ready ? void send({ type: "said", text }) : void early.push(text)),
+    send: (message) => void send(message),
   };
 }

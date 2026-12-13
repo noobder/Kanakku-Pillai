@@ -26,13 +26,15 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+import asyncio
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import otp, sms
 from ..auth import current_user, master_user, record
-from ..db import get_session
+from ..db import engine, get_session
 from ..i18n import get_lang, tr, unit_name
 from ..models import Customer, CustomerOrder, Item, PortalSession, ShopSetting, Transaction, User
 from ..parser import resolve, server_key
@@ -400,21 +402,33 @@ def order_out(order: CustomerOrder) -> dict:
     return {**order.model_dump(mode="json"), "count": len(order.lines)}
 
 
-def notify(session: Session, order: CustomerOrder, background: BackgroundTasks, key: str, **values) -> None:
-    """Tells the customer by SMS (when SMS is set up). Sent after the reply, so it never holds up the shop."""
+def sms_for(session: Session, order: CustomerOrder, key: str, **values) -> Optional[tuple[str, str, str]]:
+    """(phone, text, shop) of the SMS about this order, or None when SMS is not set up."""
     from .shop import rupees, shop_details
 
     if not sms.ready():
-        return
+        return None
     shop = shop_details(session)["shop_name"] or "Kanakku Pillai"
     lang = order.lang if order.lang in LANGUAGES else "en"
-    text = tr(lang, key, shop=shop, order=order.id, total=rupees(order.total), count=len(order.lines), **values)
-    background.add_task(sms.send, order.phone, text, shop)
+    return order.phone, tr(lang, key, shop=shop, order=order.id, total=rupees(order.total), count=len(order.lines), **values), shop
+
+
+def notify(session: Session, order: CustomerOrder, background: BackgroundTasks, key: str, **values) -> None:
+    """Tells the customer by SMS (when SMS is set up). Sent after the reply, so it never holds up the shop."""
+    if message := sms_for(session, order, key, **values):
+        background.add_task(sms.send, *message)
 
 
 @router.post("/portal/orders", status_code=201)
 def place_order(body: OrderIn, request: Request, background: BackgroundTasks, session: Session = Depends(get_session),
                 lang: str = Depends(get_lang), who: PortalSession = Depends(portal_customer)):
+    order = make_order(session, who, body, lang, request.client.host if request.client else "")
+    notify(session, order, background, "sms_order_placed")
+    return order_out(order)
+
+
+def make_order(session: Session, who: PortalSession, body: OrderIn, lang: str, came_from: str) -> CustomerOrder:
+    """A new order from the customer's phone (tapped or spoken). Raises HTTPException with the reason if refused."""
     open_orders = session.exec(select(CustomerOrder).where(CustomerOrder.phone == who.phone,
                                                            CustomerOrder.status.in_(OPEN))).all()
     if len(open_orders) >= MAX_OPEN_ORDERS:
@@ -427,14 +441,13 @@ def place_order(body: OrderIn, request: Request, background: BackgroundTasks, se
     order = CustomerOrder(phone=who.phone, name=who.name, lines=lines, total=total, pickup=body.pickup,
                           address=address if not body.pickup else "", note=" ".join(body.note.split()),
                           customer_id=customer.id if customer else None, lang=lang if lang in LANGUAGES else "en",
-                          came_from=(request.client.host if request.client else "")[:45])
+                          came_from=came_from[:45])
     session.add(order)
     session.flush()
     record(session, "online_order", customer=who.name, order=order.id, amount=total)
     session.commit()
     session.refresh(order)
-    notify(session, order, background, "sms_order_placed")
-    return order_out(order)
+    return order
 
 
 @router.get("/portal/orders")
@@ -447,6 +460,10 @@ def my_orders(session: Session = Depends(get_session), who: PortalSession = Depe
 @router.post("/portal/orders/{order_id}/cancel")
 def cancel_mine(order_id: int, session: Session = Depends(get_session), lang: str = Depends(get_lang),
                 who: PortalSession = Depends(portal_customer)):
+    return order_out(cancel_by_customer(session, who, order_id, lang))
+
+
+def cancel_by_customer(session: Session, who: PortalSession, order_id: int, lang: str) -> CustomerOrder:
     order = session.get(CustomerOrder, order_id)
     if not order or order.phone != who.phone:
         raise HTTPException(404, tr(lang, "order_not_found"))
@@ -457,12 +474,16 @@ def cancel_mine(order_id: int, session: Session = Depends(get_session), lang: st
     record(session, "online_order_cancelled", customer=who.name, order=order.id)
     session.commit()
     session.refresh(order)
-    return order_out(order)
+    return order
 
 
 @router.get("/portal/account")
 def my_account(session: Session = Depends(get_session), who: PortalSession = Depends(portal_customer)):
     """The customer's own account in the shop's books: what they owe and the latest entries, as the shop sees it."""
+    return account_of(session, who)
+
+
+def account_of(session: Session, who: PortalSession) -> dict:
     customer = _customer_for(session, who.phone)
     if not customer:
         return {"name": who.name, "phone": who.phone, "balance": 0, "entries": []}
@@ -502,6 +523,15 @@ def save_bill(session: Session, order: CustomerOrder, mode: str, lang: str) -> C
 def pay(order_id: int, body: PayIn, background: BackgroundTasks, session: Session = Depends(get_session),
         lang: str = Depends(get_lang), who: PortalSession = Depends(portal_customer)):
     """The customer's choice after the shop accepted: cash in hand, UPI now, or on their account."""
+
+    order, key, values = choose_payment(session, who, order_id, body.mode, lang)
+    notify(session, order, background, key, **values)
+    return order_out(order)
+
+
+def choose_payment(session: Session, who: PortalSession, order_id: int, mode: str, lang: str) -> tuple[CustomerOrder, str, dict]:
+    """Cash in hand (billed at hand-over), UPI (billed now) or on their account (credit, billed now).
+    Returns the order and the SMS to send about it. Raises HTTPException with the reason if not possible."""
     from .shop import rupees
 
     order = session.get(CustomerOrder, order_id)
@@ -509,21 +539,19 @@ def pay(order_id: int, body: PayIn, background: BackgroundTasks, session: Sessio
         raise HTTPException(404, tr(lang, "order_not_found"))
     if order.status not in ("accepted", "ready") or order.paid:
         raise HTTPException(400, tr(lang, "portal_no_pay_now"))
-    if body.mode == "upi" and not upi_here():
+    if mode == "upi" and not upi_here():
         raise HTTPException(400, tr(lang, "portal_upi_off"))
-    if body.mode != "cash":
-        order = save_bill(session, order, body.mode, lang)
-    order.pay_choice, order.updated_at = body.mode, datetime.now()
+    if mode != "cash":
+        order = save_bill(session, order, mode, lang)
+    order.pay_choice, order.updated_at = mode, datetime.now()
     session.add(order)
-    record(session, f"online_order_pay_{body.mode}", customer=order.name, order=order.id, amount=order.total)
+    record(session, f"online_order_pay_{mode}", customer=order.name, order=order.id, amount=order.total)
     session.commit()
     session.refresh(order)
-    if body.mode == "credit":
+    if mode == "credit":
         balance = balance_of(session, order.customer_id) if order.customer_id else order.total
-        notify(session, order, background, "sms_order_credit", balance=rupees(max(balance, 0)))
-    else:
-        notify(session, order, background, f"sms_order_{body.mode}")
-    return order_out(order)
+        return order, "sms_order_credit", {"balance": rupees(max(balance, 0))}
+    return order, f"sms_order_{mode}", {}
 
 
 # ---------------------------------------------------------------- the shop's side
@@ -640,3 +668,47 @@ def set_link(body: LinkIn, session: Session = Depends(get_session), lang: str = 
     session.merge(ShopSetting(key="portal_url", value=url))
     session.commit()
     return {"url": url}
+
+
+# ---------------------------------------------------------------- talking with the assistant (speech to speech)
+@router.websocket("/portal/live")
+async def portal_conversation(socket: WebSocket):
+    """The customer talks with Gemini Live, as the owner does on Home. Signed in with the page's own token,
+    sent in the first message (never in the address). Needs the shop's Gemini key on the server."""
+    from .. import live, portal_live
+    from .shop import shop_details
+
+    await socket.accept()
+    try:
+        start = await asyncio.wait_for(socket.receive_json(), 10)
+        token = str(start.get("token") or "")
+        language = start.get("language") if start.get("language") in ("en-IN", "hi-IN", "ta-IN") else "en-IN"
+        wanted = start.get("cart") if isinstance(start.get("cart"), list) else []
+    except (asyncio.TimeoutError, ValueError, KeyError, AttributeError, WebSocketDisconnect):
+        await socket.close(code=1008)
+        return
+    lang = language[:2]
+    with Session(engine) as session:
+        who = session.exec(select(PortalSession).where(PortalSession.token_hash == _digest(token or "-"))).first()
+        if not who or who.expires_at < datetime.now():
+            await socket.close(code=1008)
+            return
+        session.expunge(who)
+        cart = [CartLine(item_id=int(l["item_id"]), qty=float(l["qty"])) for l in wanted[:30]
+                if isinstance(l, dict) and isinstance(l.get("item_id"), int) and isinstance(l.get("qty"), (int, float)) and 0 < l["qty"] <= 1000]
+        priced_cart, _ = priced(session, cart, lang, strict=False)
+        listing = "\n".join(f"- {i.name} | ₹{i.price:g} per {i.unit} | {max(i.qty, 0):g} {i.unit}" for i in _items(session))
+        shop = shop_details(session)["shop_name"] or "the shop"
+    key = server_key()
+    if not key:
+        await socket.send_json({"type": "error", "code": "bad_key"})
+        await socket.close()
+        return
+    now = json.dumps([{"item": l["name"], "qty": l["qty"]} for l in priced_cart], ensure_ascii=False)
+    await live.hold(socket, key, lambda: portal_live.setup_message(shop, who.name, language, listing, now),
+                    lambda google: portal_live.PortalRelay(socket, google, who, lang, cart, socket.client.host if socket.client else ""),
+                    opening=f"(The customer {who.name} just opened the conversation. Greet them and ask what they need.)")
+    try:
+        await socket.close()
+    except RuntimeError:
+        pass

@@ -6,6 +6,8 @@ import type { PortalLang } from "./strings";
 // Built app: always this page's own address + /api (nginx, or the phone simulator, passes it to the backend), so
 // the requests leave from wherever the page was opened. In development, the API's own address.
 const BASE = import.meta.env.DEV ? apiBase() : `${globalThis.location?.origin ?? ""}/api`;
+/** The speech-to-speech conversation with the shop's assistant (Gemini Live). */
+export const liveUrl = () => `${BASE.replace(/^http/, "ws")}/portal/live`;
 const TOKEN_KEY = "kp-portal-token";
 const LANG_KEY = "kp-portal-lang";
 
