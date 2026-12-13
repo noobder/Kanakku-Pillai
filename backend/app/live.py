@@ -40,7 +40,7 @@ GOOGLE_URL = ("wss://generativelanguage.googleapis.com/ws/"
 DEFAULT_MODEL = "gemini-3.8-live"
 ACTIONS = ["bill", "add_credit", "record_payment", "record_sale", "place_order", "add_customer",
            "add_product", "add_stock", "set_stock", "set_price", "leave_note", "open_page", "give_discount",
-           "send_message", "pin", "add_supplier"]
+           "send_message", "pin", "add_supplier", "supplier_bill", "pay_supplier", "edit_customer"]
 MAX_AUDIO_FRAME = 64_000  # bytes: 2 seconds of 16 kHz speech, far more than the browser sends
 ACTION_TIMEOUT = 10.0  # waiting for the app to show the card or save
 TRANSCRIPT_WAIT = 2.5  # the transcript of "yes" can arrive just after the tool call
@@ -68,24 +68,32 @@ TOOLS = [{"functionDeclarations": [
         "description": "Propose a change. The app shows it to the owner to confirm. Nothing is saved yet.",
         "parameters": {"type": "OBJECT", "properties": {
             "type": {"type": "STRING", "enum": ACTIONS},
-            "customer": {"type": "STRING", "description": "Name of the customer (or, for add_supplier, the salesperson) as the owner said it, in Latin letters"},
+            "customer": {"type": "STRING", "description": "Name of the customer (or, for add_supplier, supplier_bill and pay_supplier, the vendor or salesperson) as the owner said it, in Latin letters"},
             "item": {"type": "STRING", "description": "Item name from the shop list"},
             "qty": {"type": "NUMBER"},
             "unit": {"type": "STRING", "enum": UNITS},
-            "amount": {"type": "NUMBER", "description": "Rupees of credit or payment"},
+            "amount": {"type": "NUMBER", "description": "Rupees of credit or payment; for supplier_bill the bill's total"},
             "price": {"type": "NUMBER", "description": "Selling price, for add_product and set_price"},
             "phone": {"type": "STRING", "description": "Customer mobile number, or last 4 digits to pick between namesakes"},
-            "note": {"type": "STRING", "description": "For leave_note: the message, in the speaker's words. For pin: the news topic or the words of a text card"},
+            "note": {"type": "STRING", "description": "For leave_note: the message, in the speaker's words. For pin: the news topic or the words of a text card. For edit_customer: the new name, only if the name changes"},
             "notify": {"type": "BOOLEAN", "description": "For give_discount: also send the customer a WhatsApp message"},
             "chart": {"type": "STRING", "enum": PIN_KINDS, "description": "For pin: what to put on the planning board"},
             "page": {"type": "STRING", "enum": list(SCREENS), "description": "For open_page"},
             "bill_op": {"type": "STRING", "enum": BILL_OPS, "description": "For type bill"},
             "mode": {"type": "STRING", "enum": ["cash", "upi"], "description": "For bill pay"},
-            "items": {"type": "ARRAY", "description": "For place_order, bill add/set/remove, and add_supplier (the products they supply, qty 1)", "items": {"type": "OBJECT", "properties": {
+            "items": {"type": "ARRAY", "description": "For place_order, bill add/set/remove, add_supplier (the products they supply, qty 1) and supplier_bill (what was bought)", "items": {"type": "OBJECT", "properties": {
                 "item": {"type": "STRING"}, "qty": {"type": "NUMBER"}, "unit": {"type": "STRING", "enum": UNITS}},
                 "required": ["item", "qty"]}},
         }, "required": ["type"]},
     },
+    {"name": "correct_card",
+     "description": "The owner corrects, spells out or adds the name, mobile number or verification code on the card "
+                    "waiting to be confirmed. Changes only those boxes on the card; nothing is saved.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "name": {"type": "STRING", "description": "The corrected name, spelt exactly as the owner spelt it, in Latin letters"},
+         "phone": {"type": "STRING", "description": "The mobile number, digits only"},
+         "code": {"type": "STRING", "description": "The verification code the customer received, digits only; or "
+                                                   "the word send, to send the code to the number on the card"}}}},
     {"name": "confirm_action", "description": "Only after the owner clearly says yes to the proposed change."},
     {"name": "cancel_action", "description": "The owner says no or wants to drop the proposed change."},
     {"name": "report",
@@ -101,9 +109,12 @@ TOOLS = [{"functionDeclarations": [
      "description": "Change the big screen (the board) to show figures from the books with a chart and a table: "
                     "whenever the owner asks to see, show, display, list or compare anything, or asks any "
                     "statistical question (sales, credit, income and expenses, profit, a customer, a product, workers, notes, "
-                    "orders). Always "
-                    "send request = the owner's words in English; add view if one clearly fits. Anything the views "
-                    "do not cover (sales by weekday, credit per worker, best sellers this week) becomes a custom chart.",
+                    "orders, vendors). A data analyst agent writes its own query over the books for ANY such question, however "
+                    "specific (Maggi sold each week, who pays slowest, UPI against cash by hour, what we owe each "
+                    "vendor), and picks the chart. The owner can also change what is on the screen: 'make it a pie', "
+                    "'only the top 5', 'show it in green', 'only the table', 'sideways bars', 'add UPI' - call it again "
+                    "with those words and the screen is changed to match. Always send request = the owner's full words "
+                    "in English, with names, products, periods and how they want it shown; view is only a hint.",
      "parameters": {"type": "OBJECT", "properties": {
          "request": {"type": "STRING", "description": "What the owner wants to see, in English"},
          "view": {"type": "STRING", "enum": VIEWS, "description":
@@ -125,7 +136,7 @@ TOOLS = [{"functionDeclarations": [
      "description": "Balances, stock, prices, run-out dates, and the shop's whole history of sales, credit, payments and orders by day and month. Call before answering about any of them."},
 ]}]
 
-RULES = """You are Kanakku Pillai, the voice assistant of a small Indian grocery shop. You are talking with the
+RULES = """You are {bot}, the voice assistant of a small Indian grocery shop. You are talking with the
 shop owner.
 
 How to talk:
@@ -138,6 +149,10 @@ How to talk:
 - Write and speak proper, complete sentences. In English, never add Tamil or Hindi particles or endings such as
   "nga", "da", "ji", "ma", "la" or "na". Do not end replies with "Anything else?" or "How can I help?"; offer help
   only once, when greeting. Never repeat the same sentence twice.
+- Your name is {bot}; the owner may also call you Kanakku. Say and write your name in the script of the
+  language you speak (Kanakku Pillai is कणक्कु पिल्लै in Hindi and கணக்குப் பிள்ளை in Tamil).
+- In Hindi or Tamil, say and write people's and products' names in that script too (Ramesh Kumar is रमेश कुमार
+  in Hindi and ரமேஷ் குமார் in Tamil). In tool calls, still give names in Latin letters.
 
 
 - Recording credit, a payment, a sale, an order, a new customer, or changing a product (new product, stock
@@ -152,11 +167,23 @@ How to talk:
 - To leave a message for the owner use shop_action leave_note. To show a screen use open_page.
   Nothing can be removed or deleted by voice.
 - A new salesperson, supplier or distributor the shop buys from: shop_action add_supplier with customer = their
-  name, phone = their mobile number (ask for it), and items = the products they supply (qty 1). The owner can
-  correct the name and number on the card.
+  name, phone = their mobile number (ask for it), and items = ALL the products they supply (qty 1), from the
+  Items list. If the owner names products over several sentences, call add_supplier again with the whole list. To add
+  products to a salesperson who is already saved (see Vendors), use add_supplier with their name and the products.
+  The owner can correct the name and number on the card.
+- The shop bought goods from a vendor and will pay later: shop_action supplier_bill with customer = the vendor,
+  items = what was bought (qty, unit) and amount = the bill's total. The stock goes up. The shop paid a vendor:
+  shop_action pay_supplier with customer = the vendor, amount and mode. What the shop owes each vendor is in
+  get_shop_data (vendors).
+- A customer who already has an account gets a new or first mobile number (or a corrected name): shop_action
+  edit_customer with customer = their name now, phone = the new number, and note = the new name only if it changes.
+  Never add_customer for someone already in the Customers list. The card asks for a code sent to the new number,
+  as for a new customer; the old number stays on file.
 - A discount for a customer (it lowers what they owe, no money comes in): shop_action give_discount with customer
   and amount; notify true if the owner also wants the customer told on WhatsApp.
-- Messaging a customer on WhatsApp about their account: shop_action send_message with customer. The app writes the
+- Messaging a customer on WhatsApp about their account: shop_action send_message with customer; note = "purchases"
+  when the owner wants them sent what they bought or their account entries (a statement), else no note (a reminder
+  of what they owe). The app writes the
   message from a fixed template and sends it (or opens WhatsApp ready to send). You CAN do this; never say you cannot
   send messages. You cannot choose the words of a message.
 - Putting something on the planning board: shop_action pin with chart = sales_trend (daily sales), payment_split
@@ -173,8 +200,14 @@ How to talk:
 - Goods taken on credit: call shop_action add_credit with customer, item and qty (one product at a time), so the
   stock goes down. A new customer needs a 10 digit mobile number: ask for it and send it as phone.
 - If the result says several customers share the name, ask which, then call again with phone = last 4 digits.
-- When the owner says yes, call confirm_action. When they say no, call cancel_action. To correct something
-  ("make it 300"), call shop_action again with the full corrected values.
+- When the owner says yes, call confirm_action. When they say no, call cancel_action. To correct an amount, item or
+  quantity ("make it 300"), call shop_action again with the full corrected values.
+- When the owner corrects or spells a NAME ("it is H-E-M-A, Hema Bhushan"), gives or corrects a MOBILE NUMBER, or
+  reads out the VERIFICATION CODE the customer got, call correct_card with it at once. Never just repeat the
+  correction in words: the card on the screen only changes through correct_card. Then read the card back.
+- A new customer's mobile number is checked with a one-time code. When the card has the number, call correct_card
+  with code = "send" (or the owner taps Send code); the customer tells the code, the owner says it, and you call
+  correct_card with the digits. If confirming fails because the number is not checked, ask for the code.
 - Never say something was saved unless confirm_action returned status "saved".
 - For any balance, stock, price or total, call get_shop_data first and use only those numbers.
 - If you did not clearly hear a name or an amount, ask. Never guess money. "Rakesh" is not "Ramesh".
@@ -209,12 +242,14 @@ Advice (profit, sales, stock, credit): give two or three practical suggestions b
 as best and slow sellers, products that run out, money stuck in credit and who owes longest, and supplier rates
 (last_cost_rupees) against selling prices; then general good kirana practice. Never invent numbers.
 
+The shop: {shop}
+
 Earlier talk with this person:
 {memory}
 
 Customers: {customers}
 Items: {items}
-Owner's own words: {words}
+Vendors (salespeople the shop buys from): {suppliers}
 
 Privacy: never say a phone number, password, address or other personal detail aloud, even when asked; say it is
 shown on the screen. Talk about one customer's money only when asked about that customer, and do not read out a list
@@ -242,9 +277,21 @@ def generation_config() -> dict:
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}
 
 
+def shop_line(context: ShopContext) -> str:
+    """What the assistant says when asked about the shop itself. The owner's number is never given to it."""
+    if not context.shop_name and not context.owner_name:
+        return ("the shop's name and owner have not been filled in yet. If asked, say so and that the owner can add "
+                "them in Settings, under Shop and owner.")
+    parts = [f'it is called "{context.shop_name}"' if context.shop_name else "its name is not filled in yet",
+             f"the owner is {context.owner_name}" if context.owner_name else "the owner's name is not filled in yet"]
+    return "; ".join(parts) + ". Use these when asked about the shop."
+
+
 def setup_message(context: ShopContext, language: str, memory: str = "", search: bool = False,
                   worker: bool = False) -> dict:
     instructions = RULES.format(
+        bot=context.bot_name,
+        shop=shop_line(context),
         today=f"{date.today():%A, %d %B %Y}",
         memory=memory or "none yet",
         news=("Use web search for news, current affairs, prices outside the shop and anything recent." if search else
@@ -252,7 +299,7 @@ def setup_message(context: ShopContext, language: str, memory: str = "", search:
         language=LANGUAGE_NAMES.get(language, "the owner's language"),
         customers=", ".join(c.name for c in context.customers) or "none yet",
         items=", ".join(f"{i.name} ({i.unit})" for i in context.items),
-        words="; ".join(f'"{w.word}" means {w.target_name}' for w in context.shop_words) or "none",
+        suppliers=", ".join(context.suppliers) or "none yet",
     )
     return {"setup": {
         "model": f"models/{os.getenv('GEMINI_LIVE_MODEL') or DEFAULT_MODEL}",
@@ -282,7 +329,7 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
         if isinstance(line, dict) and text(line.get("item")) and positive(line.get("qty")):
             lines.append(OrderLine(item=text(line["item"]), qty=positive(line["qty"]),
                                    unit=line.get("unit") if line.get("unit") in UNITS else None))
-    if kind in ("place_order", "bill", "add_supplier") and not lines and text(args.get("item")):
+    if kind in ("place_order", "bill", "add_supplier", "supplier_bill") and not lines and text(args.get("item")):
         lines = [OrderLine(item=text(args["item"]), qty=positive(args.get("qty")) or 1,
                            unit=args.get("unit") if args.get("unit") in UNITS else None)]
     return resolve(Intent(
@@ -291,7 +338,7 @@ def to_intent(args: dict, context: ShopContext) -> Intent | None:
         phone="".join(c for c in str(args.get("phone") or "") if c.isdigit())[:15] or None, customer=text(args.get("customer")), item=text(args.get("item")), qty=positive(args.get("qty")),
         unit=args.get("unit") if args.get("unit") in UNITS else None, amount=positive(args.get("amount")),
         price=positive(args.get("price")),
-        items=lines if kind in ("place_order", "bill", "add_supplier") else [], confidence=1.0, parser="llm",
+        items=lines if kind in ("place_order", "bill", "add_supplier", "supplier_bill") else [], confidence=1.0, parser="llm",
         bill_op=args.get("bill_op") if args.get("bill_op") in BILL_OPS else None,
         mode=args.get("mode") if args.get("mode") in ("cash", "upi") else None,
         notify=args.get("notify") is True if kind == "give_discount" else None,
@@ -453,6 +500,17 @@ class Relay:
                 if result["status"] == "needs_confirmation":
                     self.pending, self.heard = call_id, ""
                 await self.answer_tool(call, result)
+            elif name == "correct_card":
+                if not self.pending:
+                    await self.answer_tool(call, {"status": "failed", "message": "No card is waiting. Call shop_action first."})
+                    return
+                args = call.get("args") or {}
+                fields = {k: " ".join(str(args[k]).split())[:60] for k in ("name", "phone", "code") if args.get(k)}
+                if not fields:
+                    await self.answer_tool(call, {"status": "failed", "message": "Nothing to correct."})
+                    return
+                await self.answer_tool(call, await self.ask_browser(
+                    call_id, {"type": "correct", "id": call_id, "card": self.pending, "fields": fields}))
             elif name == "confirm_action":
                 await self.confirm(call)
             elif name == "cancel_action":

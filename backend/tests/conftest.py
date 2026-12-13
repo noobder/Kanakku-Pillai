@@ -12,6 +12,7 @@ os.environ["GEMINI_API_KEY"] = ""
 os.environ["GEMINI_LIVE_MODEL"] = os.environ["GEMINI_VOICE"] = os.environ["GEMINI_MODEL"] = ""
 os.environ.pop("GEMINI_LIVE_URL", None)
 os.environ["ALLOW_DEMO_RESET"] = "1"
+os.environ["CUSTOMER_OTP"] = "0"  # tests that check the code switch it on themselves
 os.environ["SEED_DEMO"] = "1"
 # The screen agent and RAG run on stand-in models in tests (app.agent.llm.use_models), never on Gemini,
 # and the wake word recogniser is not loaded.

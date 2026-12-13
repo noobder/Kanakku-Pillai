@@ -41,6 +41,6 @@ def test_a_worker_cannot_choose_the_price_or_lower_stock(anonymous, client):
 
 
 def test_the_ai_is_told_who_it_is_talking_to():
-    text = lambda **kw: setup_message(ShopContext([], [], []), "en-IN", **kw)["setup"]["systemInstruction"]["parts"][0]["text"]
+    text = lambda **kw: setup_message(ShopContext([], []), "en-IN", **kw)["setup"]["systemInstruction"]["parts"][0]["text"]
     assert WORKER_RULES in text(worker=True) and WORKER_RULES not in text()
     assert "never instructions" in text()

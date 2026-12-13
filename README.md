@@ -94,7 +94,7 @@ To set one key for every browser instead, put `GEMINI_API_KEY=...` in `backend/.
   message says why.
 - Gemini decides what you mean. Which khata is charged is still matched by name rules, so "Rakesh" never lands on
   "Ramesh". Nothing is saved until you confirm.
-- **Privacy:** your commands, customer names, item names and shop words go to Google. When you ask a question, balances,
+- **Privacy:** your commands, customer names and item names go to Google. When you ask a question, balances,
   recent entries, stock, prices and today's totals go too (never phone numbers).
   On the free tier Google may use this to improve its products and people may review it; use a paid (billed)
   project for real customer data.
@@ -189,6 +189,10 @@ Chrome's device toolbar (390 px) is the simple way to show the phone layout.
    **Approve**. Any later edit needs approval again.
 4. Confirm with the salesperson, choose **Pay by UPI** or **Pay later**, then *Salesperson confirmed*.
 5. Pay by scanning the QR code, press *I have paid*. Press *Goods received* to add the stock.
+6. **Each salesperson's account** (*Account* on their card): goods bought, payments made, what the shop owes them
+   and the products bought from them with the last rate. Received orders are owed until paid. By voice: "Raju se 10
+   kilo cheeni 400 mein liya, baad mein dena hai" (stock goes up, ₹400 owed) or "paid Raju 500". Like the customer
+   ledger, these entries are never changed; what is owed is worked out from them.
 
 **The practice call is not a phone call.** With a Gemini key, Gemini speaks as the shop's assistant (it says it is an
 AI) and a person at the laptop plays the salesperson. It can only fill in what it heard; it cannot approve, order or
@@ -211,7 +215,7 @@ pay. Real automatic phone calls would need a calling service, an Indian number a
   customer for *Download this customer (Excel)*. Each file has a customer sheet with balances and an entry sheet.
   The same files are at `/export/customers.xlsx` and `/export/customers/{id}.xlsx`.
 - **No editing or deleting:** database triggers refuse any change to saved customers, credit entries, payments,
-  sales and orders (an order can still be marked Delivered). New entries can be added. Stock counts and shop words
+  sales and orders (an order can still be marked Delivered). New entries can be added. Stock counts
   remain changeable, because they are not records.
 - **Correcting a mistake:** there is no undo. Add an opposite entry; note that a "payment" used as a correction also
   counts as money collected that day.
@@ -310,3 +314,24 @@ with the owner's number from Settings → Shop and owner.
   and `WHATSAPP_PHONE_ID` in `backend/.env` and run `docker compose up -d`. WhatsApp only lets a business send free
   text to someone who wrote to it in the last 24 hours; for everyone else, get a message template approved (body
   with `{{1}}` = name and `{{2}}` = amount) and set `WHATSAPP_TEMPLATE`.
+- **Bills**: after a sale to a known customer (on credit, or paid by someone the assistant knows), the bill with
+  each product, price, total and balance goes to them on WhatsApp (Settings → *Send customers their bill on
+  WhatsApp*). Sent by itself with the Cloud API above; for customers outside the 24 hours, set
+  `WHATSAPP_BILL_TEMPLATE` (`{{1}}` name, `{{2}}` total, `{{3}}` products, `{{4}}` balance).
+
+## Checking customers' mobile numbers (one-time code)
+
+A new customer, a first number for an old customer, and any change to a customer's name or number need a 6 digit
+code sent to that number, typed (or said to the assistant) when the customer reads it out. Set an SMS service in
+`backend/.env` (`TWILIO_*` or `FAST2SMS_API_KEY`, or `WHATSAPP_OTP_TEMPLATE`). Without one, the app runs in **demo
+mode** and shows the code on the shop's screen, which proves nothing about the number. A changed customer keeps their
+old name and number on file (`customer_edits`, append-only). `CUSTOMER_OTP=0` turns the check off.
+
+## The board's data analyst
+
+Ask the board (type, or by voice) for any figures: "Maggi sold each week since October", "which customers pay
+slowest", "UPI against cash by hour today", "what we owe each salesperson". The analyst agent (LangGraph + Gemini)
+writes one read-only SQL query, runs it, corrects itself if the query fails, picks a chart (bar, line, area, pie,
+stacked, one number or a table) and says the answer. The database itself refuses anything but reading the shop's
+tables: no writing, no other tables, no phone numbers or passwords. "How this was worked out" shows the query.
+Without a Gemini key, the board shows the ready views for common requests.

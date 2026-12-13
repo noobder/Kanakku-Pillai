@@ -8,11 +8,12 @@ import { Card, ErrorNote } from "./ui";
 
 const FIELD = "min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-lg outline-none focus:border-brand disabled:opacity-70";
 
-export default function ShopDetails({ user, version }: { user: User; version: number }) {
+export default function ShopDetails({ user, version, onSaved }: { user: User; version: number; onSaved?: () => void }) {
   const { t } = useI18n();
   const s = t.shop;
   const { data } = useData(api.shop, [version]);
-  const [form, setForm] = useState({ shop_name: "", owner_name: "", owner_phone: "" });
+  const [form, setForm] = useState({ shop_name: "", owner_name: "", owner_phone: "", bot_name: "" });
+  const [autoBill, setAutoBill] = useState(true);
   const [notice, setNotice] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const master = user.role === "master";
@@ -20,7 +21,8 @@ export default function ShopDetails({ user, version }: { user: User; version: nu
   useEffect(() => {
     if (!data || filled.current) return;
     filled.current = true;
-    setForm({ shop_name: data.shop_name, owner_name: data.owner_name, owner_phone: data.owner_phone ? `+${data.owner_phone}` : "" });
+    setForm({ shop_name: data.shop_name, owner_name: data.owner_name, owner_phone: data.owner_phone ? `+${data.owner_phone}` : "", bot_name: data.bot_name ?? "" });
+    setAutoBill(data.auto_bill !== false);
   }, [data]);
 
   async function save(event: FormEvent) {
@@ -28,8 +30,9 @@ export default function ShopDetails({ user, version }: { user: User; version: nu
     setNotice(undefined);
     setProblem(undefined);
     try {
-      await api.saveShop(form);
+      await api.saveShop({ ...form, auto_bill: autoBill });
       setNotice(s.saved);
+      onSaved?.(); // the assistant's name is used across the app
     } catch (reason) {
       setProblem((reason as Error).message);
     }
@@ -38,18 +41,25 @@ export default function ShopDetails({ user, version }: { user: User; version: nu
   const field = (key: keyof typeof form, label: string, type = "text") => (
     <label className="block">
       <span className="mb-1 block text-sm font-semibold text-slate-700">{label}</span>
-      <input type={type} value={form[key]} disabled={!master} maxLength={key === "owner_phone" ? 20 : 60}
+      <input type={type} value={form[key]} disabled={!master} maxLength={key === "owner_phone" ? 20 : key === "bot_name" ? 30 : 60}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={FIELD} />
     </label>
   );
 
   return (
     <Card className="mb-4">
-      <p className="mb-3 text-lg font-bold">{s.title}</p>
+      <p className="text-lg font-bold">{s.title}</p>
+      <p className="mb-3 text-sm text-slate-600">{s.why}</p>
       <form onSubmit={save} className="space-y-3">
         {field("shop_name", s.shopName)}
         {field("owner_name", s.ownerName)}
         {field("owner_phone", s.ownerPhone, "tel")}
+        {field("bot_name", s.botName)}
+        <p className="-mt-2 text-xs text-slate-600">{s.botHint}</p>
+        <label className="flex min-h-11 cursor-pointer items-start gap-3">
+          <input type="checkbox" checked={autoBill} disabled={!master} onChange={(e) => setAutoBill(e.target.checked)} className="mt-1 size-5 accent-brand" />
+          <span><span className="block font-semibold">{t.billMsg.setting}</span><span className="block text-xs text-slate-600">{t.billMsg.settingHint}</span></span>
+        </label>
         {master ? (
           <button type="submit" className="min-h-12 w-full rounded-xl bg-brand px-4 font-bold text-white">{s.save}</button>
         ) : (

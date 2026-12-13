@@ -118,7 +118,15 @@ def shop_snapshot(session: Session, full: bool = True) -> dict:
     distributors = {d.id: d.name for d in session.exec(select(Distributor)).all()}
     every = session.exec(select(Item)).all()
     items = [item_out(i) for i in every if i.active]
+    from .routers.shop import assistant_name, shop_details
+
+    shop = shop_details(session)
     data = {
+        "assistant_name": assistant_name(session),
+        "shop": {"name": shop["shop_name"] or "(not filled in yet: Settings, Shop and owner)",
+                 "owner_name": shop["owner_name"] or "(not filled in yet)",
+                 "owner_mobile_saved": bool(shop["owner_phone"]),  # the number itself is never given to the AI
+                 "whatsapp_sends_by_itself": shop["whatsapp_auto"]},
         "date_today": f"{date.today():%A, %d %B %Y}",
         "number_of_customers": len(customers),
         "total_owed_to_shop_rupees": round(sum(max(c["owes_rupees"], 0) for c in customers), 2),
@@ -157,4 +165,16 @@ def shop_snapshot(session: Session, full: bool = True) -> dict:
         data["today_rupees"] = today
         data["ready_totals"] = periods(session)
         data["history"] = _history(session, {i.id: i.name for i in every})
+        from .routers.purchases import supplier_account  # imported here, like the dashboard
+
+        data["vendors"] = []
+        for d in session.exec(select(Distributor).order_by(Distributor.name)).all():
+            account = supplier_account(d.id, session, "en")
+            data["vendors"].append({
+                "name": d.name, "shop_owes_them_rupees": account["owed"], "bought_rupees": account["bought"],
+                "paid_rupees": account["paid"], "supplies": account["items"],
+                "bought_from_them": [{k: p[k] for k in ("name", "qty", "unit", "rupees", "last_rate", "last_date")}
+                                     for p in account["products"][:15]],
+                "last_entries": [{"date": e["created_at"][:10], "type": e["type"], "rupees": e["amount"],
+                                  "note": e["note"]} for e in account["entries"][:10]]})
     return data

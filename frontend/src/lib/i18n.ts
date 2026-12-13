@@ -2,6 +2,7 @@
 // `hi` and `ta` are typed as `Strings`, so a missing translation fails the build.
 
 import { createContext, useContext } from "react";
+import { localName } from "./names";
 
 export type Lang = "en" | "hi" | "ta";
 
@@ -23,6 +24,7 @@ export function storedLanguage(): Lang {
 type Amount = string; // already formatted, e.g. "₹520" or "520 rupees"
 
 const en = {
+  appName: "Kanakku Pillai",
   tagline: "Speak, and your shop accounts are done",
   language: "Language",
   tabs: { home: "Home", dashboard: "Dashboard", bolo: "Speak", udhaar: "Credit", stock: "Products", order: "Orders", hisaab: "Accounts", shabd: "Words", board: "Board" },
@@ -150,19 +152,6 @@ const en = {
   summarySpeech: (s: Record<"total" | "cash" | "upi" | "credit" | "collected" | "outstanding", Amount>) =>
     `Today's total sales are ${s.total}. Cash ${s.cash}, UPI ${s.upi}, credit ${s.credit}. Collected ${s.collected}. Total pending credit ${s.outstanding}.`,
 
-  wordsTitle: "Shop words",
-  wordsIntro: "Teach nicknames and local words. The app checks this list first.",
-  wordPlaceholder: "Example: Pinku's mummy",
-  word: "Word",
-  customer: "Customer",
-  item: "Item",
-  meaning: "Meaning",
-  chooseMeaning: "Choose the meaning…",
-  save: "Save",
-  wordNeeded: "Type a word and choose its meaning.",
-  wordSaved: "Word saved.",
-  savedWords: "Saved words",
-  remove: (word: string) => `Remove ${word}`,
   reset: "Reset demo data",
   resetAsk: "Erase all data and bring back the demo data?",
   resetDone: "Demo data is back.",
@@ -180,7 +169,7 @@ const en = {
   geminiTesting: "Testing…",
   geminiRemove: "Remove",
   geminiGetKey: "Get a key from Google AI Studio",
-  geminiPrivacy: "The key stays in this browser. In live conversation your voice is sent to Google. Your commands, customer names, item names and shop words are sent to Google. When you ask a question, balances and stock are sent too. On Google's free tier they may be used to improve its products.",
+  geminiPrivacy: "The key stays in this browser. In live conversation your voice is sent to Google. Your commands, customer names and item names are sent to Google. When you ask a question, balances and stock are sent too. On Google's free tier they may be used to improve its products.",
   geminiProblem: (code: string) =>
     ({
       bad_key: "Google did not accept this key.",
@@ -262,7 +251,7 @@ const en = {
     nameAsk: "Name (you can correct it)",
   },
   shop: {
-    title: "Shop and owner", shopName: "Shop name", ownerName: "Owner's name", ownerPhone: "Owner's mobile (customers can call back)", save: "Save details", saved: "Shop details saved.", ownerOnly: "Only the owner can change these.",
+    title: "Shop and owner", why: "Why: the shop name and your number are written at the end of every WhatsApp message and bill sent to customers, so they know who it is from and can call you back. The assistant also uses them when asked about your shop.", botName: "Assistant's name", botHint: "Its first word also wakes it, besides “Kanakku”. Leave empty for Kanakku Pillai.", shopName: "Shop name", ownerName: "Owner's name", ownerPhone: "Owner's mobile (customers can call back)", save: "Save details", saved: "Shop details saved.", ownerOnly: "Only the owner can change these.",
     autoOn: "WhatsApp sends messages by itself (WhatsApp Business API is set up).",
     autoOff: "Messages open in WhatsApp ready to send: tap Send there. To send them automatically, set up the WhatsApp Business API (see the README).",
   },
@@ -271,6 +260,7 @@ const en = {
     sent: (name: string) => `Message sent to ${name} on WhatsApp.`,
     ready: (name: string) => `The message to ${name} is ready in WhatsApp: tap Send there.`,
     ask: (name: string) => `Send ${name} a WhatsApp message about their account?`,
+    askStatement: (name: string) => `Send ${name} what they bought and their balance on WhatsApp?`,
   },
   discount: {
     word: "Discount",
@@ -292,10 +282,10 @@ const en = {
     charts: { sales_trend: "Daily sales", payment_split: "Cash, UPI and credit", top_products: "Best sellers", slow_products: "Slow movers", top_credit: "Who owes most", credit_flow: "Credit given and money received", news: "News", note: "Worker note", text: "Card" } as Record<string, string>,
   },
   views: {
-    screen: "On screen", close: "Close", nothing: "That is not something I can show from the books.", nothingToPin: "Nothing is on the screen to pin yet.", pinnedVoice: "Pinned. It is in the tray below the screen.", tray: "Pinned", trayEmpty: "Say “pin this” to keep a chart here.", idle: "Ask to see anything: “monthly sales”, “Ramesh’s account”, “sales by weekday”, “what each worker did”.", remove: "Remove",  pin: "Pin to board", pinned: "Pinned", showing: "Showing it on the screen.", yes: "Yes", no: "No",
+    howWorked: "How this was worked out (the query on your books)", screen: "On screen", close: "Close", nothing: "That is not something I can show from the books.", nothingToPin: "Nothing is on the screen to pin yet.", pinnedVoice: "Pinned. It is in the tray below the screen.", tray: "Pinned", trayEmpty: "Say “pin this” to keep a chart here.", idle: "Ask to see anything: “monthly sales”, “Ramesh’s account”, “sales by weekday”, “what each worker did”.", remove: "Remove",  pin: "Pin to board", pinned: "Pinned", showing: "Showing it on the screen.", yes: "Yes", no: "No",
     title: { sales_by_month: "Monthly sales", sales_by_day: "Daily sales", customers: "Customers and balances", customer: "Customer details", credit_by_month: "Credit this month", products: "Products", product: "Product details", notes: "Notes from workers", orders: "Restock orders", workers: "Workers", worker: "Worker", income_expense: "Income and expenses", custom: "Chart" } as Record<string, string>,
     label: {
-      income: "Income", expenses: "Expenses", stock_bought: "Stock bought", net: "Profit or loss", unpaid_suppliers: "Owed to suppliers",
+      highest: "Highest", rows: "Rows", income: "Income", expenses: "Expenses", stock_bought: "Stock bought", net: "Profit or loss", unpaid_suppliers: "Owed to suppliers",
       this_month: "This month", last_month: "Last month", twelve_months: "12 months", best_month: "Best month", total_sales: "Total sales", per_day: "A day", best_day: "Best day", credit_sales: "Sold on credit",
       customers: "Customers", customers_owing: "Owing money", total_owed: "Total owed", biggest_owed: "Owes most", balance: "Balance", credit_given: "Credit given", paid: "Paid", entries: "Entries", discount: "Discount",
       products: "Products", low_stock: "Running low", stock_value: "Stock value", best_seller: "Best seller", stock: "Stock", price: "Price", sold_in_period: "Sold", days_left: "Days left", notes: "Notes", unread: "Unread",
@@ -496,6 +486,54 @@ const en = {
     none: "No products yet. Add one, or upload your list.",
     voiceHint: "You can also say it: “set price of Maggi to 15”, “add 50 Maggi to stock”, “new product Jeera price 40”.",
   },
+  otp: {
+    why: "Check the customer's mobile number: send a code to it and type the code they get.",
+    send: "Send code", again: "Send a new code", codeAsk: "Code the customer got (6 digits)",
+    sentTo: (to: string) => `Code sent to ${to}. Ask the customer for it.`,
+    demo: (code: string) => `Demo mode (no SMS set up): the code is ${code}.`,
+    checked: "Mobile number checked.",
+    first: "Check the mobile number first: send the code and type the code the customer got.",
+  },
+  cust: {
+    edit: "Edit details", title: (name: string) => `Change ${name}'s details`, name: "Name", phone: "Mobile number",
+    save: "Save changes", saved: (name: string) => `${name}'s details saved.`, earlier: "Earlier details",
+    hint: "The old name and number stay on file. A changed number is checked with a code first.",
+    mobile: "Mobile", noNumber: "No mobile number yet", addNumber: "Add number",
+    askEdit: (name: string, phone: string) => phone ? `Change ${name}'s mobile number to ${phone}?` : `Change ${name}'s details? Give the new number.`,
+    askAddNumber: (name: string) => `${name} already has an account, without a mobile number. Add the number to that account?`,
+    dupHint: (name: string) => `${name} already has an account without a number: open it and press "Add number" instead.`,
+  },
+  vendor: {
+    owes: (money: string) => `You owe ${money}`, clear: "Nothing owed", account: "Account", hide: "Close",
+    bought: "Bought", paid: "Paid", owed: "You owe", addBill: "Goods bought", pay: "Pay", amount: "Amount (₹)",
+    total: (money: string) => `Total ${money}`, modes: { cash: "Cash", upi: "UPI", bank: "Bank" } as Record<string, string>,
+    note: "Note (optional)", products: "Bought from them", noProducts: "Nothing bought yet.", entries: "Bills and payments",
+    noEntries: "No bills or payments yet.", bill: "Bill", payment: "Payment", product: "Product", other: "Something else",
+    otherName: "What was it?", qty: "Qty", rate: "Rate (₹)", addLine: "Add a line", addStock: "Add the products to stock",
+    save: "Save", lastRate: (rate: string) => `last ${rate}`,
+    alreadyHas: (name: string, items: string) => `${name} is already saved and supplies ${items}.`,
+    askMore: (name: string, goods: string) => `Add ${goods} to the products ${name} supplies?`,
+    moreSaved: (name: string, items: string) => `${name} saved. Supplies: ${items}.`,
+    noVendor: (name: string) => `There is no salesperson called ${name}. Add them first.`,
+    payTooBig: (name: string, money: string) => `You owe ${name} only ${money}.`,
+    askPay: (name: string, money: string, after: string) => `Pay ${name} ${money}? You will then owe ${after}.`,
+    paid2: (name: string, money: string) => `Payment saved. You owe ${name} ${money}.`,
+    howMuchBill: (name: string) => `What is the total of ${name}'s bill?`,
+    askBill: (name: string, what: string, money: string) => `Bought ${what} from ${name} for ${money}, to pay later?`,
+    stockUp: " The products go up in stock.",
+    billSaved: (name: string, money: string) => `Bill saved. You owe ${name} ${money}.`,
+  },
+  billMsg: {
+    sent: (name: string) => `Bill sent to ${name} on WhatsApp.`,
+    ready: (name: string) => `${name}'s bill is ready in WhatsApp: tap Send there.`,
+    setting: "Send customers their bill on WhatsApp",
+    settingHint: "After a sale to a known customer: the products, prices, total and their balance.",
+  },
+  analyst: {
+    title: "Ask for any figures", placeholder: "Ask anything: Maggi sold each week, who owes the most, UPI or cash this month…",
+    ask: "Show", speak: "Ask by voice", thinking: "The analyst is working it out from your books…",
+    cannot: "That could not be shown from the books.",
+  },
   restock: {
     title: "Restock orders",
     intro: "When a product runs low, a draft appears here. Get the rates, check them, approve, confirm, then pay.",
@@ -559,6 +597,7 @@ const en = {
 export type Strings = typeof en;
 
 const hi: Strings = {
+  appName: "कणक्कु पिल्लै",
   tagline: "बोलो, और दुकान का हिसाब हो गया",
   language: "भाषा",
   tabs: { home: "होम", dashboard: "सार", bolo: "बोलो", udhaar: "उधार", stock: "सामान", order: "ऑर्डर", hisaab: "हिसाब", shabd: "शब्द", board: "योजना" },
@@ -686,19 +725,6 @@ const hi: Strings = {
   summarySpeech: (s) =>
     `आज की कुल बिक्री ${s.total}। नकद ${s.cash}, UPI ${s.upi}, उधार ${s.credit}। वसूली ${s.collected}। कुल बाकी उधार ${s.outstanding}।`,
 
-  wordsTitle: "दुकान के शब्द",
-  wordsIntro: "अपने उपनाम और स्थानीय शब्द सिखाइए। ऐप सबसे पहले यही देखता है।",
-  wordPlaceholder: "जैसे: पिंकू की मम्मी",
-  word: "शब्द",
-  customer: "ग्राहक",
-  item: "सामान",
-  meaning: "मतलब",
-  chooseMeaning: "मतलब चुनिए…",
-  save: "सेव करें",
-  wordNeeded: "शब्द लिखिए और मतलब चुनिए।",
-  wordSaved: "शब्द सेव हो गया।",
-  savedWords: "सेव किए शब्द",
-  remove: (word) => `${word} हटाएँ`,
   reset: "डेमो डेटा रीसेट करें",
   resetAsk: "सारा डेटा मिटाकर डेमो डेटा वापस लाएँ?",
   resetDone: "डेमो डेटा वापस आ गया।",
@@ -716,7 +742,7 @@ const hi: Strings = {
   geminiTesting: "जाँच हो रही है…",
   geminiRemove: "हटाएँ",
   geminiGetKey: "Google AI Studio से कुंजी लें",
-  geminiPrivacy: "कुंजी इसी ब्राउज़र में रहती है। लाइव बातचीत में आपकी आवाज़ Google को भेजी जाती है। आपके आदेश, ग्राहकों और सामान के नाम और दुकान के शब्द Google को भेजे जाते हैं। सवाल पूछने पर बाकी रकम और स्टॉक भी भेजा जाता है। मुफ़्त सेवा में Google इनका इस्तेमाल अपने उत्पाद सुधारने में कर सकता है।",
+  geminiPrivacy: "कुंजी इसी ब्राउज़र में रहती है। लाइव बातचीत में आपकी आवाज़ Google को भेजी जाती है। आपके आदेश, ग्राहकों और सामान के नाम Google को भेजे जाते हैं। सवाल पूछने पर बाकी रकम और स्टॉक भी भेजा जाता है। मुफ़्त सेवा में Google इनका इस्तेमाल अपने उत्पाद सुधारने में कर सकता है।",
   geminiProblem: (code) =>
     ({
       bad_key: "Google ने यह कुंजी स्वीकार नहीं की।",
@@ -733,7 +759,7 @@ const hi: Strings = {
   home: {
     title: "आपकी दुकान का मुनीम, जो सुनता है",
     about:
-      "‘कनक्कु पिल्लै’ तमिल में उस व्यक्ति को कहते हैं जो कारोबार का हिसाब रखता है। यह ऐप छोटी किराना दुकान के लिए वही काम करता है: मालिक बस बोलता है, और यह उधार, भुगतान और बिक्री लिखता है, स्टॉक देखता है, ऑर्डर बनाता है और दिन का हिसाब बताता है। अंग्रेज़ी, हिन्दी या तमिल में, बिना टाइप किए।",
+      "‘कणक्कु पिल्लै’ तमिल में उस व्यक्ति को कहते हैं जो कारोबार का हिसाब रखता है। यह ऐप छोटी किराना दुकान के लिए वही काम करता है: मालिक बस बोलता है, और यह उधार, भुगतान और बिक्री लिखता है, स्टॉक देखता है, ऑर्डर बनाता है और दिन का हिसाब बताता है। अंग्रेज़ी, हिन्दी या तमिल में, बिना टाइप किए।",
     start: "बोलना शुरू करें",
     problemTitle: "यह प्रोजेक्ट क्यों",
     problem:
@@ -797,7 +823,7 @@ const hi: Strings = {
     nameAsk: "नाम (सुधार सकते हैं)",
   },
   shop: {
-    title: "दुकान और मालिक", shopName: "दुकान का नाम", ownerName: "मालिक का नाम", ownerPhone: "मालिक का मोबाइल (ग्राहक वापस फ़ोन कर सकें)", save: "सेव करें", saved: "दुकान की जानकारी सेव हो गई।", ownerOnly: "इसे सिर्फ़ मालिक बदल सकते हैं।",
+    title: "दुकान और मालिक", why: "क्यों: दुकान का नाम और आपका नंबर ग्राहकों को भेजे गए हर WhatsApp संदेश और बिल के आख़िर में लिखा जाता है, ताकि उन्हें पता रहे कि संदेश किसका है और वे आपको फ़ोन कर सकें। आपकी दुकान के बारे में पूछने पर सहायक भी इन्हीं का इस्तेमाल करता है।", botName: "सहायक का नाम", botHint: "इसका पहला शब्द बोलने पर भी सहायक जागेगा, “कनक्कु” के अलावा। खाली छोड़ें तो कणक्कु पिल्लै।", shopName: "दुकान का नाम", ownerName: "मालिक का नाम", ownerPhone: "मालिक का मोबाइल (ग्राहक वापस फ़ोन कर सकें)", save: "सेव करें", saved: "दुकान की जानकारी सेव हो गई।", ownerOnly: "इसे सिर्फ़ मालिक बदल सकते हैं।",
     autoOn: "WhatsApp संदेश अपने आप भेजता है (WhatsApp Business API चालू है)।",
     autoOff: "संदेश WhatsApp में तैयार खुलता है: वहाँ Send दबाइए। अपने आप भेजने के लिए WhatsApp Business API सेट करें (README देखें)।",
   },
@@ -806,6 +832,7 @@ const hi: Strings = {
     sent: (name) => `${name} को WhatsApp पर संदेश भेज दिया।`,
     ready: (name) => `${name} का संदेश WhatsApp में तैयार है: वहाँ Send दबाइए।`,
     ask: (name) => `${name} को उनके खाते के बारे में WhatsApp संदेश भेजें?`,
+    askStatement: (name) => `${name} को उनकी ख़रीद और बकाया WhatsApp पर भेजें?`,
   },
   discount: {
     word: "छूट",
@@ -827,10 +854,10 @@ const hi: Strings = {
     charts: { sales_trend: "रोज़ की बिक्री", payment_split: "नकद, UPI और उधार", top_products: "सबसे ज़्यादा बिकने वाले", slow_products: "धीमे बिकने वाले", top_credit: "सबसे ज़्यादा बकाया", credit_flow: "दिया उधार और मिला पैसा", news: "ख़बर", note: "कर्मचारी का नोट", text: "कार्ड" },
   },
   views: {
-    screen: "स्क्रीन पर", close: "बंद करें", nothing: "यह मैं हिसाब से नहीं दिखा सकता।", nothingToPin: "अभी स्क्रीन पर लगाने के लिए कुछ नहीं है।", pinnedVoice: "लगा दिया। यह स्क्रीन के नीचे है।", tray: "लगाए हुए", trayEmpty: "चार्ट यहाँ रखने के लिए “pin this” कहिए।", idle: "कुछ भी देखने को कहिए: “महीने की बिक्री”, “रमेश का हिसाब”, “हफ़्ते के दिन के हिसाब से बिक्री”।", remove: "हटाएँ",  pin: "बोर्ड पर लगाएं", pinned: "लगा दिया", showing: "स्क्रीन पर दिखा रहा हूँ।", yes: "हाँ", no: "नहीं",
+    howWorked: "यह कैसे निकाला गया (आपकी बही पर क्वेरी)", screen: "स्क्रीन पर", close: "बंद करें", nothing: "यह मैं हिसाब से नहीं दिखा सकता।", nothingToPin: "अभी स्क्रीन पर लगाने के लिए कुछ नहीं है।", pinnedVoice: "लगा दिया। यह स्क्रीन के नीचे है।", tray: "लगाए हुए", trayEmpty: "चार्ट यहाँ रखने के लिए “pin this” कहिए।", idle: "कुछ भी देखने को कहिए: “महीने की बिक्री”, “रमेश का हिसाब”, “हफ़्ते के दिन के हिसाब से बिक्री”।", remove: "हटाएँ",  pin: "बोर्ड पर लगाएं", pinned: "लगा दिया", showing: "स्क्रीन पर दिखा रहा हूँ।", yes: "हाँ", no: "नहीं",
     title: { sales_by_month: "महीने की बिक्री", sales_by_day: "रोज़ की बिक्री", customers: "ग्राहक और बकाया", customer: "ग्राहक का पूरा हिसाब", credit_by_month: "इस महीने का उधार", products: "सामान", product: "सामान का हिसाब", notes: "कर्मचारियों के नोट", orders: "माल के ऑर्डर", workers: "कर्मचारी", worker: "कर्मचारी", income_expense: "आय और ख़र्च", custom: "चार्ट" } as Record<string, string>,
     label: {
-      income: "आय", expenses: "ख़र्च", stock_bought: "ख़रीदा माल", net: "मुनाफ़ा या घाटा", unpaid_suppliers: "सप्लायर का बाकी",
+      highest: "सबसे ज़्यादा", rows: "पंक्तियाँ", income: "आय", expenses: "ख़र्च", stock_bought: "ख़रीदा माल", net: "मुनाफ़ा या घाटा", unpaid_suppliers: "सप्लायर का बाकी",
       this_month: "इस महीने", last_month: "पिछले महीने", twelve_months: "12 महीने", best_month: "सबसे अच्छा महीना", total_sales: "कुल बिक्री", per_day: "रोज़", best_day: "सबसे अच्छा दिन", credit_sales: "उधार पर बिक्री",
       customers: "ग्राहक", customers_owing: "जिन पर बकाया", total_owed: "कुल बकाया", biggest_owed: "सबसे ज़्यादा बकाया", balance: "बकाया", credit_given: "दिया उधार", paid: "जमा", entries: "एंट्री", discount: "छूट",
       products: "सामान", low_stock: "कम बचा", stock_value: "माल की कीमत", best_seller: "सबसे ज़्यादा बिका", stock: "स्टॉक", price: "दाम", sold_in_period: "बिका", days_left: "दिन बचे", notes: "नोट", unread: "नए",
@@ -1031,6 +1058,54 @@ const hi: Strings = {
     none: "अभी कोई सामान नहीं। जोड़ें या सूची अपलोड करें।",
     voiceHint: "बोलकर भी कर सकते हैं: “मैगी का दाम 15 करो”, “मैगी 50 पैकेट आया”।",
   },
+  otp: {
+    why: "ग्राहक का मोबाइल नंबर पक्का करें: उस पर कोड भेजिए और ग्राहक को मिला कोड लिखिए।",
+    send: "कोड भेजें", again: "नया कोड भेजें", codeAsk: "ग्राहक को मिला कोड (6 अंक)",
+    sentTo: (to) => `कोड ${to} पर भेजा गया। ग्राहक से कोड पूछिए।`,
+    demo: (code) => `डेमो (SMS सेट नहीं है): कोड ${code} है।`,
+    checked: "मोबाइल नंबर पक्का हो गया।",
+    first: "पहले मोबाइल नंबर पक्का करें: कोड भेजिए और ग्राहक को मिला कोड लिखिए।",
+  },
+  cust: {
+    edit: "जानकारी बदलें", title: (name) => `${name} की जानकारी बदलें`, name: "नाम", phone: "मोबाइल नंबर",
+    save: "बदलाव सेव करें", saved: (name) => `${name} की जानकारी सेव हो गई।`, earlier: "पहले की जानकारी",
+    hint: "पुराना नाम और नंबर रिकॉर्ड में रहते हैं। नया नंबर पहले कोड से पक्का होता है।",
+    mobile: "मोबाइल", noNumber: "अभी मोबाइल नंबर नहीं है", addNumber: "नंबर जोड़ें",
+    askEdit: (name, phone) => phone ? `${name} का मोबाइल नंबर ${phone} कर दें?` : `${name} की जानकारी बदलें? नया नंबर बताइए।`,
+    askAddNumber: (name) => `${name} का खाता पहले से है, पर नंबर नहीं है। उसी खाते में नंबर जोड़ें?`,
+    dupHint: (name) => `${name} का खाता पहले से है, बिना नंबर के: उसे खोलकर "नंबर जोड़ें" दबाइए।`,
+  },
+  vendor: {
+    owes: (money) => `आपको ${money} देने हैं`, clear: "कुछ बाकी नहीं", account: "खाता", hide: "बंद करें",
+    bought: "ख़रीदा", paid: "दिया", owed: "देना बाकी", addBill: "माल ख़रीदा", pay: "पैसे दें", amount: "रकम (₹)",
+    total: (money) => `कुल ${money}`, modes: { cash: "नकद", upi: "UPI", bank: "बैंक" } as Record<string, string>,
+    note: "नोट (ज़रूरी नहीं)", products: "इनसे ख़रीदा सामान", noProducts: "अभी कुछ नहीं ख़रीदा।", entries: "बिल और भुगतान",
+    noEntries: "अभी कोई बिल या भुगतान नहीं।", bill: "बिल", payment: "भुगतान", product: "सामान", other: "कुछ और",
+    otherName: "क्या था?", qty: "मात्रा", rate: "रेट (₹)", addLine: "एक और लाइन", addStock: "सामान स्टॉक में जोड़ें",
+    save: "सेव करें", lastRate: (rate) => `पिछला ${rate}`,
+    alreadyHas: (name, items) => `${name} पहले से सेव हैं और ${items} देते हैं।`,
+    askMore: (name, goods) => `${name} के सामान में ${goods} जोड़ें?`,
+    moreSaved: (name, items) => `${name} सेव हो गए। सामान: ${items}।`,
+    noVendor: (name) => `${name} नाम का कोई सेल्समैन नहीं है। पहले उन्हें जोड़ें।`,
+    payTooBig: (name, money) => `आपको ${name} को सिर्फ़ ${money} देने हैं।`,
+    askPay: (name, money, after) => `${name} को ${money} दें? फिर ${after} बाकी रहेगा।`,
+    paid2: (name, money) => `भुगतान सेव हो गया। ${name} को अब ${money} देने हैं।`,
+    howMuchBill: (name) => `${name} का बिल कुल कितने का है?`,
+    askBill: (name, what, money) => `${name} से ${what} ${money} में ख़रीदा, बाद में देना है?`,
+    stockUp: " सामान स्टॉक में जुड़ जाएगा।",
+    billSaved: (name, money) => `बिल सेव हो गया। ${name} को अब ${money} देने हैं।`,
+  },
+  billMsg: {
+    sent: (name) => `${name} को WhatsApp पर बिल भेज दिया।`,
+    ready: (name) => `${name} का बिल WhatsApp में तैयार है: वहाँ Send दबाइए।`,
+    setting: "ग्राहकों को WhatsApp पर बिल भेजें",
+    settingHint: "जाने-पहचाने ग्राहक को बेचने के बाद: सामान, दाम, कुल और उनका बकाया।",
+  },
+  analyst: {
+    title: "कोई भी आँकड़ा पूछें", placeholder: "कुछ भी पूछें: हर हफ़्ते कितनी Maggi बिकी, किस पर सबसे ज़्यादा बाकी, इस महीने UPI या नकद…",
+    ask: "दिखाएँ", speak: "बोलकर पूछें", thinking: "आपकी बही से हिसाब निकाला जा रहा है…",
+    cannot: "यह बही से नहीं दिखाया जा सका।",
+  },
   restock: {
     title: "सामान मँगाना",
     intro: "सामान कम होने पर यहाँ ड्राफ़्ट बनता है। रेट लें, जाँचें, मंज़ूर करें, पक्का करें, फिर भुगतान करें।",
@@ -1092,6 +1167,7 @@ const hi: Strings = {
 };
 
 const ta: Strings = {
+  appName: "கணக்குப் பிள்ளை",
   tagline: "பேசுங்கள், கடைக் கணக்கு முடிந்தது",
   language: "மொழி",
   tabs: { home: "முகப்பு", dashboard: "பலகை", bolo: "பேசு", udhaar: "கடன்", stock: "பொருள்", order: "ஆர்டர்", hisaab: "கணக்கு", shabd: "சொல்", board: "திட்டம்" },
@@ -1219,19 +1295,6 @@ const ta: Strings = {
   summarySpeech: (s) =>
     `இன்றைய மொத்த விற்பனை ${s.total}. ரொக்கம் ${s.cash}, UPI ${s.upi}, கடன் ${s.credit}. வசூல் ${s.collected}. மொத்தக் கடன் பாக்கி ${s.outstanding}.`,
 
-  wordsTitle: "கடைச் சொற்கள்",
-  wordsIntro: "செல்லப் பெயர்களையும் உள்ளூர்ச் சொற்களையும் கற்றுக்கொடுங்கள். செயலி முதலில் இதைத்தான் பார்க்கும்.",
-  wordPlaceholder: "உதாரணம்: பிங்கு அம்மா",
-  word: "சொல்",
-  customer: "வாடிக்கையாளர்",
-  item: "பொருள்",
-  meaning: "அர்த்தம்",
-  chooseMeaning: "அர்த்தத்தைத் தேர்ந்தெடுக்கவும்…",
-  save: "சேமி",
-  wordNeeded: "சொல்லை எழுதி அர்த்தத்தைத் தேர்ந்தெடுக்கவும்.",
-  wordSaved: "சொல் சேமிக்கப்பட்டது.",
-  savedWords: "சேமித்த சொற்கள்",
-  remove: (word) => `${word} நீக்கு`,
   reset: "டெமோ தரவை மீட்டமை",
   resetAsk: "எல்லாத் தரவையும் அழித்து டெமோ தரவை மீட்கவா?",
   resetDone: "டெமோ தரவு மீண்டும் வந்தது.",
@@ -1249,7 +1312,7 @@ const ta: Strings = {
   geminiTesting: "சோதிக்கிறது…",
   geminiRemove: "நீக்கு",
   geminiGetKey: "Google AI Studio இல் சாவி பெறவும்",
-  geminiPrivacy: "சாவி இந்த உலாவியில் மட்டும் இருக்கும். நேரடி உரையாடலில் உங்கள் குரல் Google-க்கு அனுப்பப்படும். உங்கள் கட்டளைகள், வாடிக்கையாளர் மற்றும் பொருள் பெயர்கள், கடைச் சொற்கள் Google-க்கு அனுப்பப்படும். கேள்வி கேட்டால் பாக்கித் தொகையும் இருப்பும் அனுப்பப்படும். இலவச சேவையில் Google அவற்றைத் தன் தயாரிப்புகளை மேம்படுத்தப் பயன்படுத்தலாம்.",
+  geminiPrivacy: "சாவி இந்த உலாவியில் மட்டும் இருக்கும். நேரடி உரையாடலில் உங்கள் குரல் Google-க்கு அனுப்பப்படும். உங்கள் கட்டளைகள், வாடிக்கையாளர் மற்றும் பொருள் பெயர்கள் Google-க்கு அனுப்பப்படும். கேள்வி கேட்டால் பாக்கித் தொகையும் இருப்பும் அனுப்பப்படும். இலவச சேவையில் Google அவற்றைத் தன் தயாரிப்புகளை மேம்படுத்தப் பயன்படுத்தலாம்.",
   geminiProblem: (code) =>
     ({
       bad_key: "Google இந்தச் சாவியை ஏற்கவில்லை.",
@@ -1304,7 +1367,7 @@ const ta: Strings = {
   askAddCustomer: (name) => `${name} - புதிய வாடிக்கையாளராகச் சேர்க்கவா?`,
   customerExists: (name) => `${name} ஏற்கனவே வாடிக்கையாளர்.`,
 
-  talkTitle: "கணக்கு பிள்ளையுடன் பேசுங்கள்",
+  talkTitle: "கணக்குப் பிள்ளையுடன் பேசுங்கள்",
   bill: {
     title: "பில்", paying: "இப்போது செலுத்துகிறேன்", account: "கணக்கில் சேர்", clear: "பில்லை நீக்கு", cleared: "பில் நீக்கப்பட்டது.", empty: "பில் காலியாக உள்ளது. வாடிக்கையாளருக்கு என்ன வேண்டும்?", more: "வேறு ஏதாவது?", ask: "இப்போது பணம் தருகிறீர்களா, அல்லது கணக்கில் சேர்க்கவா?", whose: "யார் கணக்கு? பெயரும் மொபைல் எண்ணும் சொல்லுங்கள்.", tap: "பணத்தைப் பெற்று, உறுதி பொத்தானை அழுத்துங்கள்.", tapOnly: "பணம் கிடைத்ததும் உறுதி பொத்தானை அழுத்துங்கள்.", paid: "பில் சேமித்து இருப்பு புதுப்பிக்கப்பட்டது.", total: "மொத்தம்", remove: "நீக்கு",
     list: (lines, total) => `${lines}. மொத்தம் ${total}.`,
@@ -1330,7 +1393,7 @@ const ta: Strings = {
     nameAsk: "பெயர் (திருத்தலாம்)",
   },
   shop: {
-    title: "கடை மற்றும் உரிமையாளர்", shopName: "கடையின் பெயர்", ownerName: "உரிமையாளர் பெயர்", ownerPhone: "உரிமையாளர் மொபைல் (வாடிக்கையாளர்கள் திரும்ப அழைக்க)", save: "சேமி", saved: "கடை விவரங்கள் சேமிக்கப்பட்டன.", ownerOnly: "இதை உரிமையாளர் மட்டுமே மாற்ற முடியும்.",
+    title: "கடை மற்றும் உரிமையாளர்", why: "ஏன்: வாடிக்கையாளருக்கு அனுப்பும் ஒவ்வொரு WhatsApp செய்தி மற்றும் பில்லின் கடைசியில் கடையின் பெயரும் உங்கள் எண்ணும் இருக்கும்; யாரிடமிருந்து வந்தது என்று தெரியும், உங்களை அழைக்கவும் முடியும். உங்கள் கடையைப் பற்றிக் கேட்டால் உதவியாளரும் இவற்றையே பயன்படுத்தும்.", botName: "உதவியாளரின் பெயர்", botHint: "“கணக்கு” மட்டுமல்ல, இதன் முதல் சொல்லைச் சொன்னாலும் எழும். காலியாக விட்டால் கணக்குப் பிள்ளை.", shopName: "கடையின் பெயர்", ownerName: "உரிமையாளர் பெயர்", ownerPhone: "உரிமையாளர் மொபைல் (வாடிக்கையாளர்கள் திரும்ப அழைக்க)", save: "சேமி", saved: "கடை விவரங்கள் சேமிக்கப்பட்டன.", ownerOnly: "இதை உரிமையாளர் மட்டுமே மாற்ற முடியும்.",
     autoOn: "WhatsApp செய்திகளைத் தானாக அனுப்புகிறது (WhatsApp Business API அமைக்கப்பட்டுள்ளது).",
     autoOff: "செய்தி WhatsApp-இல் தயாராகத் திறக்கும்: அங்கே Send அழுத்துங்கள். தானாக அனுப்ப WhatsApp Business API-ஐ அமைக்கவும் (README பார்க்கவும்).",
   },
@@ -1339,6 +1402,7 @@ const ta: Strings = {
     sent: (name) => `${name} அவர்களுக்கு WhatsApp செய்தி அனுப்பப்பட்டது.`,
     ready: (name) => `${name} அவர்களுக்கான செய்தி WhatsApp-இல் தயார்: அங்கே Send அழுத்துங்கள்.`,
     ask: (name) => `${name} அவர்களுக்கு அவர் கணக்கு பற்றி WhatsApp செய்தி அனுப்பவா?`,
+    askStatement: (name) => `${name} அவர்களுக்கு அவர் வாங்கியவையும் பாக்கியும் WhatsApp-இல் அனுப்பவா?`,
   },
   discount: {
     word: "தள்ளுபடி",
@@ -1360,10 +1424,10 @@ const ta: Strings = {
     charts: { sales_trend: "தினசரி விற்பனை", payment_split: "ரொக்கம், UPI, கடன்", top_products: "அதிகம் விற்பவை", slow_products: "மெதுவாக விற்பவை", top_credit: "அதிகம் பாக்கி உள்ளவர்கள்", credit_flow: "கொடுத்த கடனும் வந்த பணமும்", news: "செய்தி", note: "பணியாளர் குறிப்பு", text: "அட்டை" },
   },
   views: {
-    screen: "திரையில்", close: "மூடு", nothing: "இதைக் கணக்கிலிருந்து காட்ட முடியாது.", nothingToPin: "ஒட்டுவதற்கு இப்போது திரையில் எதுவும் இல்லை.", pinnedVoice: "ஒட்டப்பட்டது. திரைக்குக் கீழே இருக்கிறது.", tray: "ஒட்டியவை", trayEmpty: "வரைபடத்தை இங்கே வைக்க “pin this” என்று சொல்லுங்கள்.", idle: "எதையும் காட்டச் சொல்லுங்கள்: “மாத விற்பனை”, “ரமேஷ் கணக்கு”, “வார நாள் வாரியாக விற்பனை”.", remove: "நீக்கு",  pin: "பலகையில் ஒட்டு", pinned: "ஒட்டப்பட்டது", showing: "திரையில் காட்டுகிறேன்.", yes: "ஆம்", no: "இல்லை",
+    howWorked: "இது எப்படிக் கணக்கிடப்பட்டது (உங்கள் கணக்குப் புத்தகத்தில் கேள்வி)", screen: "திரையில்", close: "மூடு", nothing: "இதைக் கணக்கிலிருந்து காட்ட முடியாது.", nothingToPin: "ஒட்டுவதற்கு இப்போது திரையில் எதுவும் இல்லை.", pinnedVoice: "ஒட்டப்பட்டது. திரைக்குக் கீழே இருக்கிறது.", tray: "ஒட்டியவை", trayEmpty: "வரைபடத்தை இங்கே வைக்க “pin this” என்று சொல்லுங்கள்.", idle: "எதையும் காட்டச் சொல்லுங்கள்: “மாத விற்பனை”, “ரமேஷ் கணக்கு”, “வார நாள் வாரியாக விற்பனை”.", remove: "நீக்கு",  pin: "பலகையில் ஒட்டு", pinned: "ஒட்டப்பட்டது", showing: "திரையில் காட்டுகிறேன்.", yes: "ஆம்", no: "இல்லை",
     title: { sales_by_month: "மாத விற்பனை", sales_by_day: "தினசரி விற்பனை", customers: "வாடிக்கையாளர்களும் பாக்கியும்", customer: "வாடிக்கையாளர் விவரம்", credit_by_month: "இந்த மாத கடன்", products: "பொருட்கள்", product: "பொருள் விவரம்", notes: "ஊழியர் குறிப்புகள்", orders: "சரக்கு ஆர்டர்கள்", workers: "ஊழியர்கள்", worker: "ஊழியர்", income_expense: "வரவு செலவு", custom: "வரைபடம்" } as Record<string, string>,
     label: {
-      income: "வரவு", expenses: "செலவு", stock_bought: "வாங்கிய சரக்கு", net: "லாபம் அல்லது நஷ்டம்", unpaid_suppliers: "சப்ளையருக்கு பாக்கி",
+      highest: "அதிகபட்சம்", rows: "வரிகள்", income: "வரவு", expenses: "செலவு", stock_bought: "வாங்கிய சரக்கு", net: "லாபம் அல்லது நஷ்டம்", unpaid_suppliers: "சப்ளையருக்கு பாக்கி",
       this_month: "இந்த மாதம்", last_month: "கடந்த மாதம்", twelve_months: "12 மாதங்கள்", best_month: "சிறந்த மாதம்", total_sales: "மொத்த விற்பனை", per_day: "ஒரு நாளுக்கு", best_day: "சிறந்த நாள்", credit_sales: "கடனில் விற்றது",
       customers: "வாடிக்கையாளர்கள்", customers_owing: "பாக்கி உள்ளவர்கள்", total_owed: "மொத்த பாக்கி", biggest_owed: "அதிக பாக்கி", balance: "பாக்கி", credit_given: "கொடுத்த கடன்", paid: "செலுத்தியது", entries: "பதிவுகள்", discount: "தள்ளுபடி",
       products: "பொருட்கள்", low_stock: "குறைவாக உள்ளவை", stock_value: "சரக்கு மதிப்பு", best_seller: "அதிகம் விற்றது", stock: "இருப்பு", price: "விலை", sold_in_period: "விற்றது", days_left: "மீதி நாட்கள்", notes: "குறிப்புகள்", unread: "படிக்காதவை",
@@ -1412,7 +1476,7 @@ const ta: Strings = {
   liveStart: "பேசத் தொடங்க அழுத்தவும்",
   liveStop: "உரையாடலை முடி",
   liveConnecting: "இணைகிறது…",
-  liveSpeaking: "கணக்கு பிள்ளை பேசுகிறார்…",
+  liveSpeaking: "கணக்குப் பிள்ளை பேசுகிறார்…",
   liveProblem: (code) =>
     ({
       bad_key: "Google Gemini சாவியை ஏற்கவில்லை. எளிய மைக் இயங்குகிறது.",
@@ -1564,6 +1628,54 @@ const ta: Strings = {
     none: "இன்னும் பொருள் இல்லை. சேர்க்கவும் அல்லது பட்டியல் ஏற்றவும்.",
     voiceHint: "பேசியும் செய்யலாம்: “சர்க்கரை விலை 48”.",
   },
+  otp: {
+    why: "வாடிக்கையாளரின் மொபைல் எண்ணை உறுதிசெய்யுங்கள்: அதற்குக் குறியீடு அனுப்பி, வந்த குறியீட்டை உள்ளிடுங்கள்.",
+    send: "குறியீடு அனுப்பு", again: "புதிய குறியீடு அனுப்பு", codeAsk: "வாடிக்கையாளருக்கு வந்த குறியீடு (6 இலக்கம்)",
+    sentTo: (to) => `குறியீடு ${to}-க்கு அனுப்பப்பட்டது. வாடிக்கையாளரிடம் கேளுங்கள்.`,
+    demo: (code) => `டெமோ (SMS அமைக்கவில்லை): குறியீடு ${code}.`,
+    checked: "மொபைல் எண் உறுதியானது.",
+    first: "முதலில் மொபைல் எண்ணை உறுதிசெய்யுங்கள்: குறியீடு அனுப்பி, வந்த குறியீட்டை உள்ளிடுங்கள்.",
+  },
+  cust: {
+    edit: "விவரம் மாற்று", title: (name) => `${name} விவரங்களை மாற்று`, name: "பெயர்", phone: "மொபைல் எண்",
+    save: "மாற்றங்களைச் சேமி", saved: (name) => `${name} விவரங்கள் சேமிக்கப்பட்டன.`, earlier: "முந்தைய விவரங்கள்",
+    hint: "பழைய பெயரும் எண்ணும் பதிவில் இருக்கும். மாற்றிய எண் முதலில் குறியீட்டால் உறுதிசெய்யப்படும்.",
+    mobile: "மொபைல்", noNumber: "இன்னும் மொபைல் எண் இல்லை", addNumber: "எண் சேர்",
+    askEdit: (name, phone) => phone ? `${name} மொபைல் எண்ணை ${phone} ஆக மாற்றவா?` : `${name} விவரங்களை மாற்றவா? புதிய எண்ணைச் சொல்லுங்கள்.`,
+    askAddNumber: (name) => `${name} கணக்கு ஏற்கனவே உள்ளது, எண் இல்லாமல். அதே கணக்கில் எண்ணைச் சேர்க்கவா?`,
+    dupHint: (name) => `${name} கணக்கு எண் இல்லாமல் ஏற்கனவே உள்ளது: அதைத் திறந்து "எண் சேர்" அழுத்துங்கள்.`,
+  },
+  vendor: {
+    owes: (money) => `நீங்கள் தர வேண்டியது ${money}`, clear: "பாக்கி இல்லை", account: "கணக்கு", hide: "மூடு",
+    bought: "வாங்கியது", paid: "கொடுத்தது", owed: "தர வேண்டியது", addBill: "வாங்கிய சரக்கு", pay: "பணம் கொடு", amount: "தொகை (₹)",
+    total: (money) => `மொத்தம் ${money}`, modes: { cash: "ரொக்கம்", upi: "UPI", bank: "வங்கி" } as Record<string, string>,
+    note: "குறிப்பு (விருப்பம்)", products: "இவரிடம் வாங்கியவை", noProducts: "இன்னும் எதுவும் வாங்கவில்லை.", entries: "பில்கள், பணம்",
+    noEntries: "இன்னும் பில் அல்லது பணம் இல்லை.", bill: "பில்", payment: "பணம்", product: "பொருள்", other: "வேறு ஏதாவது",
+    otherName: "என்ன அது?", qty: "அளவு", rate: "விலை (₹)", addLine: "இன்னொரு வரி", addStock: "பொருட்களை இருப்பில் சேர்",
+    save: "சேமி", lastRate: (rate) => `கடைசி ${rate}`,
+    alreadyHas: (name, items) => `${name} ஏற்கனவே சேமிக்கப்பட்டவர், ${items} தருகிறார்.`,
+    askMore: (name, goods) => `${name} தரும் பொருட்களில் ${goods} சேர்க்கவா?`,
+    moreSaved: (name, items) => `${name} சேமிக்கப்பட்டார். பொருட்கள்: ${items}.`,
+    noVendor: (name) => `${name} என்ற விற்பனையாளர் இல்லை. முதலில் அவரைச் சேருங்கள்.`,
+    payTooBig: (name, money) => `${name}-க்கு நீங்கள் தர வேண்டியது ${money} மட்டுமே.`,
+    askPay: (name, money, after) => `${name}-க்கு ${money} கொடுக்கவா? பிறகு ${after} பாக்கி.`,
+    paid2: (name, money) => `பணம் சேமிக்கப்பட்டது. ${name}-க்கு இன்னும் ${money} தர வேண்டும்.`,
+    howMuchBill: (name) => `${name} பில் மொத்தம் எவ்வளவு?`,
+    askBill: (name, what, money) => `${name}-இடம் ${what} ${money}-க்கு வாங்கி, பிறகு தர வேண்டுமா?`,
+    stockUp: " பொருட்கள் இருப்பில் சேரும்.",
+    billSaved: (name, money) => `பில் சேமிக்கப்பட்டது. ${name}-க்கு இப்போது ${money} தர வேண்டும்.`,
+  },
+  billMsg: {
+    sent: (name) => `${name}-க்கு WhatsApp-இல் பில் அனுப்பப்பட்டது.`,
+    ready: (name) => `${name} பில் WhatsApp-இல் தயார்: அங்கே Send அழுத்துங்கள்.`,
+    setting: "வாடிக்கையாளருக்கு WhatsApp-இல் பில் அனுப்பு",
+    settingHint: "தெரிந்த வாடிக்கையாளருக்கு விற்ற பிறகு: பொருட்கள், விலை, மொத்தம், அவரது பாக்கி.",
+  },
+  analyst: {
+    title: "எந்தக் கணக்கையும் கேளுங்கள்", placeholder: "எதையும் கேளுங்கள்: வாரந்தோறும் எவ்வளவு Maggi விற்றது, யார் அதிகம் பாக்கி, இந்த மாதம் UPI அல்லது ரொக்கம்…",
+    ask: "காட்டு", speak: "பேசிக் கேளுங்கள்", thinking: "உங்கள் கணக்கிலிருந்து கணக்கிடப்படுகிறது…",
+    cannot: "இதைக் கணக்குப் புத்தகத்திலிருந்து காட்ட முடியவில்லை.",
+  },
   restock: {
     title: "சரக்கு ஆர்டர்கள்",
     intro: "பொருள் குறைந்தால் இங்கே வரைவு உருவாகும். விலை கேட்டு, சரிபார்த்து, ஒப்புதல் தந்து, உறுதி செய்து, பணம் செலுத்தவும்.",
@@ -1624,7 +1736,19 @@ const ta: Strings = {
   },
 };
 
-export const STRINGS: Record<Lang, Strings> = { en, hi, ta };
+// Every sentence shows customers' and products' names in the chosen language's script (see names.ts).
+function withNames<T>(value: T): T {
+  if (typeof value === "function") {
+    const fn = value as unknown as (...args: unknown[]) => unknown;
+    return ((...args: unknown[]) => fn(...args.map((a) => (typeof a === "string" ? localName(a) : a)))) as unknown as T;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withNames(v)])) as T;
+  }
+  return value;
+}
+
+export const STRINGS: Record<Lang, Strings> = { en: withNames(en), hi: withNames(hi), ta: withNames(ta) };
 
 export const I18nContext = createContext<{ lang: Lang; t: Strings }>({ lang: "en", t: en });
 export const useI18n = () => useContext(I18nContext);

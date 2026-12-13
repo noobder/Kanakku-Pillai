@@ -30,11 +30,11 @@ def test_other_words_are_not_the_wake_word(heard):
 def test_the_endpoint_writes_down_a_burst_and_says_if_it_was_the_word(client, monkeypatch):
     monkeypatch.setenv("WAKE_WORD", "on")
     monkeypatch.setattr(wake, "_failed", None)
-    monkeypatch.setattr(wake, "transcribe", lambda pcm: "Kanakku, show monthly sales.")
+    monkeypatch.setattr(wake, "transcribe", lambda pcm, name="": "Kanakku, show monthly sales.")
     burst = b"\x01\x00" * 16_000  # one second
     assert client.post("/wake", content=burst).json() == {"woke": True, "heard": "Kanakku, show monthly sales.",
                                                           "rest": "show monthly sales"}
-    monkeypatch.setattr(wake, "transcribe", lambda pcm: "Two kilo sugar")
+    monkeypatch.setattr(wake, "transcribe", lambda pcm, name="": "Two kilo sugar")
     assert client.post("/wake", content=burst).json()["woke"] is False
     assert client.post("/wake", content=b"\x00\x00" * 100).status_code == 400  # too short
     assert client.post("/wake", content=b"\x00" * 400_000).status_code == 400  # a conversation, not a word

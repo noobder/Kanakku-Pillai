@@ -444,7 +444,7 @@ BUILDERS = {"sales_by_month": sales_by_month, "sales_by_day": sales_by_day, "cus
             "income_expense": income_expense}
 
 
-ALL_VIEWS = VIEWS + ["custom"]
+ALL_VIEWS = VIEWS + ["custom", "analysis"]
 
 
 def build_view(session: Session, name: str, params: Optional[dict] = None) -> dict:
@@ -458,6 +458,15 @@ def build_view(session: Session, name: str, params: Optional[dict] = None) -> di
             raise ViewError("not_possible", detail=str(problem))
         except ValueError:
             raise ViewError("bad_spec")
+    if name == "analysis":  # the data analyst's own query, run again on today's books
+        import sqlite3
+
+        from .agent.analyst import Refused, rebuild
+
+        try:
+            return rebuild(session, params)
+        except (Refused, sqlite3.Error, ValueError):
+            raise ViewError("bad_spec")
     if name not in BUILDERS:
         raise ViewError("no_view", name=name)
     view = BUILDERS[name](session, params)
@@ -470,6 +479,7 @@ def for_the_ai(view: dict) -> dict:
     columns = [c["key"] for c in view["columns"] if not c.get("private")]
     return {
         "view": view["view"], "subject": view.get("subject"), "period": view.get("period"),
+        **({"answer": view["answer"]} if view.get("answer") else {}),
         "stats": {s["key"]: s["value"] for s in view["stats"]},
         "rows": [{k: r.get(k) for k in columns} for r in view["rows"][:15]],
         "rows_on_screen": len(view["rows"]),

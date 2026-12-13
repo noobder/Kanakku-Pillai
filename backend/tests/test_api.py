@@ -114,15 +114,9 @@ def test_upi_simulate(client, _):
     assert (latest["type"], latest["mode"]) == ("payment", "upi")
 
 
-def test_shop_words_crud_and_effect(client):
-    gupta = by_name(client, "/customers", "Gupta ji")
-    created = client.post("/shop-words", json={"word": "Chhotu ke papa", "target_type": "customer",
-                                               "target_id": gupta["id"]})
-    assert created.status_code == 201
-    parsed = client.post("/parse", json={"text": "Chhotu ke papa ka 90 udhaar"}).json()
-    assert parsed["customer"] == "Gupta ji"
-    assert client.delete(f"/shop-words/{created.json()['id']}").status_code == 204
-    assert all(w["word"] != "Chhotu ke papa" for w in client.get("/shop-words").json())
+def test_shop_words_were_removed(client):
+    assert client.get("/shop-words").status_code == 404
+    assert client.post("/shop-words", json={"word": "x", "target_type": "item", "target_id": 1}).status_code in (404, 405)
 
 
 def test_reset(client):

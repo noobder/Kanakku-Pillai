@@ -1,12 +1,15 @@
 import { ArrowLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { useState } from "react";
 import AddCustomer from "../components/AddCustomer";
+import EditCustomer from "../components/EditCustomer";
+import { useIsAdmin } from "../lib/role";
 import ExcelButton from "../components/ExcelButton";
 import { Card, ErrorNote, Loading, SectionTitle } from "../components/ui";
 import { api, type Customer, type MessageResult } from "../lib/api";
 import { inr, when } from "../lib/format";
 import { languageInfo, useI18n } from "../lib/i18n";
 import { useData } from "../lib/useData";
+import { localName } from "../lib/names";
 
 function Balance({ value }: { value: number }) {
   const { t } = useI18n();
@@ -54,8 +57,9 @@ function SendMessage({ customer }: { customer: Customer }) {
   );
 }
 
-function History({ customer, version, onBack }: { customer: Customer; version: number; onBack: () => void }) {
+function History({ customer, version, onBack, onChanged }: { customer: Customer; version: number; onBack: () => void; onChanged: () => void }) {
   const { lang, t } = useI18n();
+  const isAdmin = useIsAdmin();
   const { data, error } = useData(() => api.transactions(customer.id), [customer.id, version]);
   return (
     <div>
@@ -65,11 +69,12 @@ function History({ customer, version, onBack }: { customer: Customer; version: n
       <div className="lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-6">
       <div>
       <Card>
-        <p className="text-2xl font-bold">{customer.name}</p>
+        <p className="text-2xl font-bold">{localName(customer.name)}</p>
         <p className="mb-3">
           {t.pending} <Balance value={customer.balance} />
         </p>
         {customer.phone && <SendMessage customer={customer} />}
+        {isAdmin && <EditCustomer key={`${customer.name}|${customer.phone}`} customer={customer} onSaved={onChanged} />}
       </Card>
       <div className="mt-3">
         <ExcelButton customerId={customer.id} />
@@ -111,7 +116,7 @@ export default function UdhaarPage({ version, onChanged, adding }: { version: nu
   const { data, error } = useData(api.customers, [version]);
   const open = data?.find((c) => c.id === openId);
 
-  if (open) return <History customer={open} version={version} onBack={() => setOpenId(undefined)} />;
+  if (open) return <History customer={open} version={version} onBack={() => setOpenId(undefined)} onChanged={onChanged} />;
 
   return (
     <div>
@@ -136,7 +141,7 @@ export default function UdhaarPage({ version, onChanged, adding }: { version: nu
             onClick={() => setOpenId(customer.id)}
             className="flex min-h-16 w-full items-center justify-between gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-left shadow-sm active:bg-brand-soft"
           >
-            <span className="text-lg font-semibold">{customer.name}</span>
+            <span className="text-lg font-semibold">{localName(customer.name)}</span>
             <span className="flex items-center gap-1">
               <Balance value={customer.balance} />
               <ChevronRight className="text-slate-400" />

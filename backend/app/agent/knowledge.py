@@ -22,7 +22,7 @@ from langchain_core.vectorstores import InMemoryVectorStore
 from rapidfuzz import fuzz
 from sqlmodel import Session, select
 
-from ..models import ChatMessage, Customer, Item, Note, ShopWord, User
+from ..models import ChatMessage, Customer, Item, Note, User
 from .llm import embedding_model
 
 log = logging.getLogger("kanakku.rag")
@@ -70,11 +70,6 @@ def shop_docs(session: Session) -> list[Document]:
                       metadata={"kind": "product", "name": i.name}) for i in items.values()]
     docs += [Document(page_content=f"{u.role.title()} {u.name}", metadata={"kind": "worker", "name": u.name})
              for u in session.exec(select(User)).all() if u.status == "active"]
-    for w in session.exec(select(ShopWord)).all():
-        target = (customers if w.target_type == "customer" else {i: it.name for i, it in items.items()}).get(w.target_id)
-        if target:
-            docs.append(Document(page_content=f'"{w.word}" is the shop\'s word for the {w.target_type} {target}',
-                                 metadata={"kind": w.target_type, "name": target}))
     notes = sorted(session.exec(select(Note)).all(), key=lambda n: n.created_at, reverse=True)[:100]
     docs += [Document(page_content=f"Note from {n.user_name} on {n.created_at:%d %b}: {n.text}",
                       metadata={"kind": "note", "name": n.user_name}) for n in notes]

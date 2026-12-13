@@ -31,6 +31,7 @@ class SaleIn(BaseModel):
     mode: Literal["cash", "upi", "credit"] = "cash"
     customer_id: Optional[int] = None  # for credit: whose account
     customer_phone: str = Field(default="", max_length=25)
+    phone_token: str = Field(default="", max_length=64)  # from /otp/verify
     amount: Optional[float] = Field(default=None, gt=0, le=1_000_000, allow_inf_nan=False)  # if not the list price
 
 
@@ -123,6 +124,7 @@ class BillIn(BaseModel):
     customer_id: Optional[int] = None
     customer_name: str = Field(default="", max_length=60)  # a first-time customer
     customer_phone: str = Field(default="", max_length=25)
+    phone_token: str = Field(default="", max_length=64)  # from /otp/verify
 
 
 @router.post("/bills", status_code=201)
@@ -141,7 +143,7 @@ def create_bill(body: BillIn, session: Session = Depends(get_session), lang: str
             session.flush()
         if not customer:
             raise HTTPException(404, tr(lang, "customer_not_found"))
-        khata_phone(session, customer, body.customer_phone, lang)
+        khata_phone(session, customer, body.customer_phone, lang, body.phone_token)
     total, parts, sold = 0.0, [], []
     for line in body.lines:
         item = session.get(Item, line.item_id)
@@ -188,7 +190,7 @@ def create_sale(body: SaleIn, session: Session = Depends(get_session), lang: str
         customer = session.get(Customer, body.customer_id) if body.customer_id else None
         if not customer:
             raise HTTPException(404, tr(lang, "customer_not_found"))
-        khata_phone(session, customer, body.customer_phone, lang)
+        khata_phone(session, customer, body.customer_phone, lang, body.phone_token)
     # Check and subtract in one statement, so simultaneous sales cannot overwrite each other.
     taken = session.exec(
         update(Item)

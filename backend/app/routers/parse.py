@@ -6,10 +6,10 @@ from sqlmodel import Session, select
 
 from ..auth import current_user
 from ..db import get_session
-from ..models import Customer, Item, ShopWord, User
+from ..models import Customer, Distributor, Item, User
 from ..parser import parse_command
 from ..parser.gemini_parser import GeminiError, GeminiParser
-from ..parser.base import CustomerRef, Intent, ItemRef, ShopContext, WordRef
+from ..parser.base import CustomerRef, Intent, ItemRef, ShopContext
 
 router = APIRouter(tags=["parse"])
 
@@ -29,11 +29,11 @@ def load_context(session: Session) -> ShopContext:
     customers = [CustomerRef(c.id, c.name, c.phone) for c in session.exec(select(Customer)).all()]
     items = [ItemRef(i.id, i.name, i.unit, [a for a in i.aliases.split(",") if a])
              for i in session.exec(select(Item).where(Item.active)).all()]
-    names = {"customer": {c.id: c.name for c in customers}, "item": {i.id: i.name for i in items}}
-    words = [WordRef(w.word, w.target_type, names[w.target_type][w.target_id])
-             for w in session.exec(select(ShopWord)).all()
-             if w.target_id in names.get(w.target_type, {})]
-    return ShopContext(customers, items, words)
+    from .shop import assistant_name, shop_details  # imported here: shop imports from customers, which imports this module
+
+    shop = shop_details(session)
+    suppliers = [d.name for d in session.exec(select(Distributor).order_by(Distributor.name)).all()]
+    return ShopContext(customers, items, assistant_name(session), shop["shop_name"], shop["owner_name"], suppliers)
 
 
 @router.post("/parse", response_model=Intent)
@@ -52,7 +52,7 @@ def parse(request: ParseRequest, session: Session = Depends(get_session),
 def check_gemini(x_gemini_key: Optional[str] = Header(default=None)):
     """Try one tiny real request, so a wrong key or empty quota shows up when it is saved. Sends no shop data."""
     try:
-        GeminiParser(x_gemini_key or "").parse("haan", ShopContext([], [], []))
+        GeminiParser(x_gemini_key or "").parse("haan", ShopContext([], []))
     except GeminiError as error:
         return {"ok": False, "error": error.code}
     return {"ok": True, "error": None}

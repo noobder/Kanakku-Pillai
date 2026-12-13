@@ -1,6 +1,6 @@
 // Turns a parsed intent into what the app should say and do.
 
-import { api, CHARTS, MONTH_VIEWS, VIEWS, type Intent, type Item, type Order, type Pin, type TodaySummary, type View, type ViewParams } from "./api";
+import { api, CHARTS, MONTH_VIEWS, VIEWS, type Intent, type Item, type Order, type Pin, type Supplier, type TodaySummary, type View, type ViewParams } from "./api";
 import { inr, num } from "./format";
 import { currentScreen } from "./screens";
 import type { Strings } from "./i18n";
@@ -19,6 +19,7 @@ export type Plan =
       speech: string;
       askMode: boolean; // sales: cash or UPI?
       needPhone?: boolean; // a mobile number must be given before saving
+      checkPhone?: boolean; // a customer's number: checked with a one-time code before saving
       phone?: string;
       payMode?: "cash" | "upi"; // preselected
       tapOnly?: boolean; // money in hand: only the button saves, never a spoken word
@@ -30,6 +31,8 @@ export type Plan =
   | { kind: "unknown"; reply?: string };
 
 const answer = (text: string, speech = text): Plan => ({ kind: "answer", text, speech });
+/** A confirm card with something more set on it, such as the payment mode chosen beforehand. */
+const withCard = (plan: Plan, extra: Partial<Extract<Plan, { kind: "confirm" }>>): Plan => (plan.kind === "confirm" ? { ...plan, ...extra } : plan);
 const CHART_VIEW: Record<string, string> = {
   sales_trend: "sales_by_day", payment_split: "sales_by_month", top_products: "products", slow_products: "products",
   top_credit: "customers", credit_flow: "credit_by_month",
@@ -66,13 +69,41 @@ const wrongUnit = (t: Strings, item: Item, unit: string) =>
   t.wrongUnit(item.name, unitName(t, item.unit), unitName(t, unit));
 
 /** A WhatsApp message written by the server from a fixed template: sent by itself, or opened ready to send. */
-async function tell(t: Strings, customerId: number, name: string, kind: "balance" | "discount" = "balance", amount = 0) {
+async function tell(t: Strings, customerId: number, name: string, kind: "balance" | "discount" | "statement" = "balance", amount = 0) {
   try {
     const result = await api.message(customerId, kind, amount);
     if (result.sent) return { text: t.msg.sent(name) };
     return { text: result.problem ? `${result.problem}. ${t.msg.ready(name)}` : t.msg.ready(name), link: result.whatsapp_url };
   } catch (reason) {
     return { text: (reason as Error).message };
+  }
+}
+
+const nameKey = (name: string) => name.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
+
+/** The saved salesperson meant by a spoken name: the same name, else the same first name, else one inside the other. */
+export function findSupplier(suppliers: Supplier[], name: string, exact = false): Supplier | undefined {
+  const key = nameKey(name);
+  const same = suppliers.find((s) => nameKey(s.name) === key);
+  if (same || exact || !key) return same;
+  const first = suppliers.filter((s) => nameKey(s.name).split(" ")[0] === key.split(" ")[0]);
+  if (first.length === 1) return first[0];
+  const inside = suppliers.filter((s) => nameKey(s.name).includes(key) || key.includes(nameKey(s.name)));
+  return inside.length === 1 ? inside[0] : undefined;
+}
+
+/** After a sale to a known customer: their bill on WhatsApp, if the owner left that on. Sent by itself when the
+ * WhatsApp Business API is set up; otherwise WhatsApp opens with the bill ready to send. Never fails the sale. */
+export async function sendBill(t: Strings, customerId: number, lines: { item_id: number; qty: number; unit: string; amount?: number }[], mode: "credit" | "cash" | "upi"): Promise<{ text: string; link?: string }> {
+  try {
+    const [shop, people] = await Promise.all([api.shop(), api.customers()]);
+    const person = people.find((c) => c.id === customerId);
+    if (!shop.auto_bill || !person?.phone) return { text: "" };
+    const result = await api.billMessage(customerId, lines, mode);
+    if (result.sent) return { text: t.billMsg.sent(person.name) };
+    return { text: result.problem ? `${result.problem}. ${t.billMsg.ready(person.name)}` : t.billMsg.ready(person.name), link: result.whatsapp_url };
+  } catch {
+    return { text: "" };
   }
 }
 
@@ -84,7 +115,17 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
     askMode = false,
     needPhone = false,
     editName?: string,
-  ): Plan => ({ kind: "confirm", text: question(inr), speech: question(spoken), askMode, needPhone, phone: intent.phone ?? "", editName, run });
+  ): Plan => ({ kind: "confirm", text: question(inr), speech: question(spoken), askMode, needPhone, checkPhone: needPhone, phone: intent.phone ?? "", editName, run });
+
+  // A customer's new number (or name): checked with a code on the card, then saved over the old (kept on file).
+  const changeDetails = (current: { id: number; name: string }, question: string, name: string): Plan => ({
+    kind: "confirm", text: question, speech: question, askMode: false, needPhone: true, checkPhone: true,
+    phone: intent.phone ?? "", editName: name,
+    run: async (_mode, phone, edited) => {
+      const saved = await api.editCustomer(current.id, { name: (edited || name).trim(), phone: phone ?? "" });
+      return { text: t.cust.saved(saved.name), speech: t.cust.saved(saved.name) };
+    },
+  });
 
   // Two people with the same name: never guess, show their numbers and ask.
   if (intent.candidates?.length) {
@@ -133,7 +174,8 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
             const result = await api.addSale({ item_id: item.id, qty: units, unit: item.unit, mode: "credit", customer_id: id, customer_phone: phone, amount: total });
             const now = (await api.customers()).find((c) => c.id === id)!;
             const left = `${quantity(t, result.item.qty, item.unit)} ${item.name}`;
-            return { text: `${t.doneBalance(now.name, inr(now.balance))} ${t.dup.left(left)}`, speech: t.doneBalance(now.name, spoken(now.balance)) };
+            const sent = await sendBill(t, id, [{ item_id: item.id, qty: units, unit: item.unit, amount: total }], "credit");
+            return { text: `${t.doneBalance(now.name, inr(now.balance))} ${t.dup.left(left)} ${sent.text}`.trim(), speech: t.doneBalance(now.name, spoken(now.balance)), link: sent.link };
           },
           false,
           needPhone,
@@ -332,7 +374,8 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       // Say only the headline figure: the rest is on the screen, and phone numbers are never spoken.
       const first = view.stats.find((s) => s.money) ?? view.stats[0];
       const figure = first ? ` ${t.views.label[first.key] ?? first.key}: ${first.money && typeof first.value === "number" ? inr(first.value) : first.value}.` : "";
-      const title = view.view === "custom" ? `${view.subject}.` : `${t.views.title[view.view] ?? view.view}${view.subject && !MONTH_VIEWS.includes(view.view) ? `, ${view.subject}` : ""}.`;
+      const title = view.view === "custom" || view.view === "analysis" ? `${view.subject}.` : `${t.views.title[view.view] ?? view.view}${view.subject && !MONTH_VIEWS.includes(view.view) ? `, ${view.subject}` : ""}.`;
+      if (view.answer) return { kind: "answer", text: view.answer, speech: view.answer, page: "board", show: view }; // the analyst's own answer
       return { kind: "answer", text: `${title}${figure}`, speech: `${t.views.showing} ${title}${figure}`, page: "board", show: view };
     }
 
@@ -365,10 +408,11 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       if (!intent.customer_id) return answer(t.noKhata(intent.customer));
       const id = intent.customer_id;
       const name = intent.customer;
+      const statement = intent.note?.trim().toLowerCase() === "purchases";
       return confirmPlan(
-        () => t.msg.ask(name),
+        () => (statement ? t.msg.askStatement(name) : t.msg.ask(name)),
         async () => {
-          const told = await tell(t, id, name);
+          const told = await tell(t, id, name, statement ? "statement" : "balance");
           return { text: told.text, speech: told.text, link: told.link };
         },
       );
@@ -415,9 +459,18 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
     case "question":
       return intent.reply ? answer(intent.reply) : { kind: "unknown" };
 
+    case "edit_customer": {
+      const current = intent.customer_id ? (await api.customers()).find((c) => c.id === intent.customer_id) : undefined;
+      if (!current) return answer(t.whoseAccount);
+      return changeDetails(current, t.cust.askEdit(current.name, intent.phone ?? ""), intent.note?.trim() || current.name);
+    }
+
     case "add_customer": {
       const name = intent.customer;
       if (!name) return answer(t.whoseAccount);
+      // The same person already has an account but no number: add the number to it, never a second account.
+      const numberless = (await api.customers()).find((c) => !c.phone && c.name.trim().toLowerCase() === name.trim().toLowerCase());
+      if (numberless) return changeDetails(numberless, t.cust.askAddNumber(numberless.name), numberless.name);
       return confirmPlan(
         () => `${t.askAddCustomer(name)} ${t.addCheck}`,
         async (_mode, phone, edited) => {
@@ -436,15 +489,68 @@ export async function planFor(intent: Intent, t: Strings): Promise<Plan> {
       const goods = intent.items.filter((line) => line.item_id !== null);
       const listed = goods.map((line) => line.item).join(", ");
       const missing = intent.items.filter((line) => line.item_id === null).map((line) => line.item);
-      return confirmPlan(
+      const notListed = missing.length ? t.notInList(missing.join(", ")) : "";
+      // Already saved: the products are added to what they supply, instead of failing on the same name.
+      const saved = findSupplier(await api.suppliers(), name, true);
+      if (saved) {
+        const extra = goods.filter((line) => !saved.item_ids.includes(line.item_id as number));
+        if (!extra.length) return answer(`${t.vendor.alreadyHas(saved.name, saved.items.join(", ") || "-")}${notListed}`);
+        const adding = extra.map((line) => line.item).join(", ");
+        return {
+          kind: "confirm", askMode: false, text: t.vendor.askMore(saved.name, adding) + notListed, speech: t.vendor.askMore(saved.name, adding) + notListed,
+          run: async () => {
+            const after = await api.saveSupplier({ name: saved.name, phone: saved.phone, upi_id: saved.upi_id, item_ids: [...saved.item_ids, ...extra.map((line) => line.item_id as number)] }, saved.id);
+            const text = t.vendor.moreSaved(after.name, after.items.join(", "));
+            return { text, speech: text };
+          },
+        };
+      }
+      return withCard(confirmPlan(
         () => t.restock.askSupplier(name, listed) + (missing.length ? t.notInList(missing.join(", ")) : ""),
         async (_mode, phone, edited) => {
-          const saved = await api.saveSupplier({ name: edited || name, phone: phone ?? "", upi_id: "", item_ids: goods.map((line) => line.item_id as number) });
-          return { text: t.restock.supplierSaved(saved.name), speech: t.restock.supplierSaved(saved.name) };
+          const added = await api.saveSupplier({ name: edited || name, phone: phone ?? "", upi_id: "", item_ids: goods.map((line) => line.item_id as number) });
+          const text = added.items.length ? t.vendor.moreSaved(added.name, added.items.join(", ")) : t.restock.supplierSaved(added.name);
+          return { text, speech: text };
         },
         false,
         true,
         name,
+      ), { checkPhone: false }); // a salesperson's number is not a customer's: no code
+    }
+
+    case "supplier_bill":
+    case "pay_supplier": {
+      const name = intent.customer;
+      if (!name) return answer(t.restock.whoSales);
+      const vendor = findSupplier(await api.suppliers(), name);
+      if (!vendor) return answer(t.vendor.noVendor(name));
+      if (intent.type === "pay_supplier") {
+        const amount = intent.amount;
+        if (!amount) return answer(t.howMuch);
+        if (amount > vendor.owed + 0.001) return answer(t.vendor.payTooBig(vendor.name, inr(Math.max(vendor.owed, 0))));
+        return withCard(
+          confirmPlan(
+            (money) => t.vendor.askPay(vendor.name, money(amount), money(vendor.owed - amount)),
+            async (mode) => {
+              const after = await api.payVendor(vendor.id, { amount, mode });
+              return { text: t.vendor.paid2(after.name, inr(after.owed)), speech: t.vendor.paid2(after.name, spoken(after.owed)) };
+            },
+            true,
+          ),
+          { payMode: intent.mode ?? "cash" },
+        );
+      }
+      const goods = intent.items.filter((line) => line.item_id !== null);
+      const what = intent.items.map((line) => `${quantity(t, line.qty, line.unit ?? "piece")} ${line.item}`).join(", ");
+      const amount = intent.amount;
+      if (!amount) return answer(t.vendor.howMuchBill(vendor.name));
+      return confirmPlan(
+        (money) => t.vendor.askBill(vendor.name, what || "-", money(amount)) + (goods.length ? t.vendor.stockUp : ""),
+        async () => {
+          const lines = intent.items.map((line) => (line.item_id ? { item_id: line.item_id, qty: line.qty, unit: line.unit ?? undefined } : { name: line.item, qty: line.qty, unit: line.unit ?? undefined }));
+          const after = await api.addVendorBill(vendor.id, { lines, amount, add_stock: true });
+          return { text: t.vendor.billSaved(after.name, inr(after.owed)), speech: t.vendor.billSaved(after.name, spoken(after.owed)) };
+        },
       );
     }
 

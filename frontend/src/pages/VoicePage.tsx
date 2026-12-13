@@ -20,6 +20,9 @@ import type { TabId } from "../App";
 import { beep, isStopWord, listenForWake, wakeSupported } from "../lib/wake";
 import { screenFor } from "../lib/screens";
 import { listenForKanakku } from "../lib/wakeword";
+import { localName, withBotName } from "../lib/names";
+import PhoneCheck, { phoneReady, sendCode, useOtpRequired, verifyCode } from "../components/PhoneCheck";
+import { isChecked, numberKey } from "../lib/otp";
 
 type Pending = Extract<Plan, { kind: "confirm" }> & { parser: ParserName; liveId?: string };
 
@@ -88,11 +91,13 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     setBill(next);
   }
   const isAdmin = useIsAdmin();
+  const otpOn = useRef(true);
+  otpOn.current = useOtpRequired();
 
   /** planFor, plus what this person is allowed to do, and moving to another screen. */
   async function planned(heard: Intent): Promise<Plan> {
     const intent = aboutBill(heard, billRef.current.length > 0, awaitingAccount.current);
-    const refused = !isAdmin && (intent.type === "set_price" || intent.type === "set_stock" || intent.type === "daily_summary" || intent.type === "place_order" || intent.type === "give_discount" || intent.type === "pin" || intent.type === "show" || intent.type === "add_supplier" || (intent.type === "open_page" && !EMPLOYEE_PAGES.includes(intent.page ?? "")));
+    const refused = !isAdmin && (intent.type === "set_price" || intent.type === "set_stock" || intent.type === "daily_summary" || intent.type === "place_order" || intent.type === "give_discount" || intent.type === "pin" || intent.type === "show" || intent.type === "add_supplier" || intent.type === "supplier_bill" || intent.type === "pay_supplier" || intent.type === "edit_customer" || (intent.type === "open_page" && !EMPLOYEE_PAGES.includes(intent.page ?? "")));
     if (refused) return { kind: "answer", text: t.notes.ownerOnly, speech: t.notes.ownerOnly };
     const ids = [intent.item_id, ...(intent.items ?? []).map((line) => line.item_id)].filter((id): id is number => Boolean(id));
     setFocus({ customer: intent.customer_id ?? undefined, items: ids });
@@ -228,6 +233,10 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
       setError(t.dup.sayNumber);
       return { status: "failed", message: t.dup.sayNumber };
     }
+    if (plan.checkPhone && otpOn.current && !isChecked(phoneRef.current)) {
+      setError(t.otp.first);
+      return { status: "failed", message: `${t.otp.first} (Ask the owner to send the code, then to say the code the customer got, and call correct_card with it.)` };
+    }
     setError(undefined);
     updatePending(undefined);
     updateBusy(true);
@@ -331,7 +340,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
           if (step) note(step);
           return;
         }
-        if (step) note(detail ? `${step}: ${detail}` : step);
+        if (step) note(detail ? `${step}: ${localName(detail)}` : step);
       },
       onProposal: async (id, intent) => {
         const plan = await planned(intent);
@@ -354,6 +363,38 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
       onConfirm: async (id) => {
         if (pendingRef.current?.liveId !== id) return { status: "failed", message: t.nothingToConfirm };
         return confirm(true);
+      },
+      onCorrect: async (card, fields) => {
+        const plan = pendingRef.current;
+        if (!plan || plan.liveId !== card) return { status: "failed", message: t.nothingToConfirm };
+        const done: string[] = [];
+        if (fields.name) {
+          if (plan.editName === undefined) return { status: "failed", message: "This card's name is a saved record and cannot be changed here. Call shop_action again with the right name." };
+          nameRef.current = fields.name;
+          setPersonName(fields.name);
+          done.push(`the name ${fields.name}`);
+        }
+        if (fields.phone) {
+          if (!plan.needPhone) return { status: "failed", message: "This card has no mobile number box." };
+          phoneRef.current = fields.phone;
+          setPhone(fields.phone);
+          done.push(`the mobile number ending ${numberKey(fields.phone).slice(-4)}`);
+        }
+        if (fields.code) {
+          if (!plan.checkPhone || !phoneReady(phoneRef.current)) return { status: "failed", message: "There is no number on the card to check yet." };
+          try {
+            if (/^send$/i.test(fields.code)) {
+              const sent = await sendCode(phoneRef.current);
+              done.push(sent.sent_by === "demo" ? "a code shown on the screen (demo: no SMS is set up)" : `a code sent to the number ending ${sent.to.slice(-4)}`);
+            } else {
+              await verifyCode(phoneRef.current, fields.code);
+              done.push("the code is right, so the number is checked");
+            }
+          } catch (reason) {
+            return { status: "failed", message: (reason as Error).message };
+          }
+        }
+        return { status: "updated", message: `The card now has ${done.join(", ")}. Read the card back and ask the owner to say yes.` };
       },
       onCancel: (id) => {
         if (pendingRef.current?.liveId !== id) return;
@@ -480,7 +521,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     if (pending) card.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [pending]);
   const micLabel = talking ? t.liveStop : t.liveStart;
-  const micText = { connecting: t.liveConnecting, listening: t.listening, speaking: t.liveSpeaking, ended: canTalkLive ? t.liveStart : t.past.needKey }[liveState];
+  const micText = { connecting: t.liveConnecting, listening: t.listening, speaking: withBotName(t.liveSpeaking), ended: canTalkLive ? t.liveStart : t.past.needKey }[liveState];
 
   function toggleMic() {
     if (talking) return stopConversation();
@@ -512,7 +553,9 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     return waiting.stop;
   }, [handsFree, activated, canTalkLive, talking, busy, lang, t, onServer]);
 
-  const answered = useRef(0);
+  // A button pressed before this screen was made (it is made again when the language changes) is already answered:
+  // starting from 0 would start a conversation by itself.
+  const answered = useRef(talkRequest);
   useEffect(() => {
     if (talkRequest === answered.current || !canTalkLive) return;
     answered.current = talkRequest;
@@ -556,7 +599,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
     <>
     <div hidden={!visible} className="page lg:flex lg:h-full lg:flex-col">
       <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="min-w-0 text-2xl font-extrabold">{t.talkTitle}</h2>
+        <h2 className="min-w-0 text-2xl font-extrabold">{withBotName(t.talkTitle)}</h2>
         <button type="button" onClick={() => setShowLog(true)} className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold">
           <History className="size-4" /> {t.stage.transcript}
         </button>
@@ -593,7 +636,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
           <div ref={card} className="scroll-mb-24">
           <Card className="rise !border-2 !border-brand">
             <ParserBadge parser={pending.parser} />
-            <p className="my-3 text-2xl font-bold leading-snug">{pending.text}</p>
+            <p className="my-3 text-2xl font-bold leading-snug">{pending.editName && personName.trim() ? pending.text.split(pending.editName).join(personName.trim()) : pending.text}</p>
             {pending.editName !== undefined && (
               <label className="mb-2 block">
                 <span className="mb-1 block text-sm font-semibold text-slate-700">{t.dup.nameAsk}</span>
@@ -603,6 +646,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
             {pending.needPhone && (
               <input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" maxLength={25} placeholder={t.dup.phoneAsk} aria-label={t.dup.phoneAsk} className="mb-3 min-h-12 w-full rounded-xl border border-slate-300 px-3 text-lg outline-none focus:border-brand" />
             )}
+            {pending.checkPhone && <PhoneCheck phone={phone} />}
             {pending.askMode && (
               <div className="mb-3 grid grid-cols-2 gap-2">
                 {(["cash", "upi"] as const).map((option) => (
@@ -618,7 +662,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
               </div>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => void confirm()} disabled={(pending.needPhone && !validPhone(phone)) || (pending.editName !== undefined && !personName.trim())} className="disabled:opacity-50 flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand text-lg font-bold text-white">
+              <button onClick={() => void confirm()} disabled={(pending.needPhone && !validPhone(phone)) || (pending.editName !== undefined && !personName.trim()) || (pending.checkPhone && otpOn.current && !isChecked(phone))} className="disabled:opacity-50 flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand text-lg font-bold text-white">
                 <Check /> {t.confirm}
               </button>
               <button onClick={cancel} className="flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white text-lg font-bold">
@@ -759,7 +803,7 @@ export default function VoicePage({ version, onChanged, onOpen, talkRequest, vis
               {t.handsFree}
             </label>
           )}
-          {handsFree && <p role="status" className="text-xs text-brand-dark">{activated || talking ? t.handsFreeHint : t.clickToListen}</p>}
+          {handsFree && <p role="status" className="text-xs text-brand-dark">{withBotName(activated || talking ? t.handsFreeHint : t.clickToListen)}</p>}
           {handsFree && !talking && wakeHeard && <p data-testid="wake-heard" className="max-w-36 truncate text-xs text-slate-600">{`“${wakeHeard}”`}</p>}
         </div>
       )}

@@ -105,17 +105,6 @@ def test_daily_summary(context, text):
     assert parse(text, context).type == "daily_summary"
 
 
-def test_shop_word_customer_nickname(context):
-    intent = parse("Pinku ki mummy ka 150 udhaar likho", context)
-    assert (intent.type, intent.customer, intent.amount) == ("add_credit", "Sunita Verma", 150)
-    intent = parse("पिंकू की मम्मी का कितना बाकी है", context)
-    assert (intent.type, intent.customer) == ("check_balance", "Sunita Verma")
-
-
-def test_shop_word_item(context):
-    assert parse("kanda ka stock", context).item == "Onion"
-
-
 def test_new_customer_keeps_spoken_name(context):
     intent = parse("Mohan ka 100 udhaar likho", context)
     assert (intent.type, intent.customer, intent.customer_id) == ("add_credit", "Mohan", None)

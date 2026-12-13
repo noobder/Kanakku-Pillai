@@ -69,15 +69,21 @@ async def conversation(socket: WebSocket):
         with Session(engine) as session:
             return report(session, start, end, args.get("customer") or None, args.get("item") or None)
 
+    shown: dict = {}  # the last analysis on the screen in this conversation
+
     def show(args: dict) -> dict:
         """The screen agent (LangGraph) decides and builds what the screen shows."""
         if not full:
             return {"error": "Only the owner or an admin can see this."}
-        from ..agent import screen
+        from .board import ask
 
         hint = {k: str(args.get(k) or "")[:60] for k in ("view", "customer", "item", "worker", "month", "from_date", "to_date")}
         with Session(engine) as session:
-            result = screen.run(session, str(args.get("request") or "")[:400], hint, key)
+            result = ask(session, str(args.get("request") or "")[:400], hint, key, (language or "en")[:2], shown)
+        if result.get("action") == "analysis" and result.get("view"):  # the next request may change this one
+            shown.clear()
+            shown.update(question=result["view"]["params"]["question"], sql=result["view"]["params"]["sql"],
+                         show=result["view"]["params"]["show"])
         if result["action"] == "pin":
             return {"error": "To keep what is on the screen, call shop_action pin with chart = screen."}
         return result["view"] or {"error": f"That cannot be shown: {result['problem'] or 'it is not about the shop.'}"}

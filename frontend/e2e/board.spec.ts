@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "./fixtures";
+import { askBoard, expect, test, type Page } from "./fixtures";
 
 // The planning board, WhatsApp messages to customers, discounts by command, and "show me ..." opening screens.
 
@@ -36,13 +36,14 @@ test("the board is one screen: quick buttons change it, a worker note sits in th
   const tray = page.getByRole("list", { name: "Pinned" });
   await expect(tray.locator('[data-pin="note"]')).toContainText("Milk man did not come");
 
-  await page.getByRole("group", { name: "On screen" }).getByRole("button", { name: "Workers" }).click();
+  await expect(page.getByRole("button", { name: "Monthly sales" })).toHaveCount(0); // no ready-made buttons: ask
+  await askBoard(page, "show the workers");
   await expect(screen).toHaveAttribute("data-view", "workers");
   await screen.getByRole("button", { name: "Pin to board" }).click();
   const pinned = tray.locator('[data-pin="workers"]');
   await expect(pinned).toBeVisible();
 
-  await page.getByRole("group", { name: "On screen" }).getByRole("button", { name: "Monthly sales" }).click();
+  await askBoard(page, "show me the monthly sales");
   await expect(screen).toHaveAttribute("data-view", "sales_by_month");
   await pinned.getByRole("button").first().click();
   await expect(screen).toHaveAttribute("data-view", "workers");
@@ -113,7 +114,8 @@ test("asking to see figures puts them on the board screen, which fits without sc
   await expect(page.getByRole("list", { name: "Pinned" }).locator('[data-pin="customer"]')).toContainText("Ramesh Kumar");
   await expect(screen.getByRole("button", { name: "Pinned" })).toBeDisabled();
 
-  await page.getByRole("group", { name: "On screen" }).getByRole("button", { name: "Customers and balances" }).click();
+  await page.locator('button[data-tab="board"]').click();
+  await askBoard(page, "show me all customers");
   await expect(screen).toHaveAttribute("data-view", "customers");
   expect(await fits()).toBe(true);
   await page.waitForTimeout(1000); // rows finish fading in before colours are checked

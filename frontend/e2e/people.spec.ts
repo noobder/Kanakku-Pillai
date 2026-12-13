@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures";
+import { checkPhone, expect, test, type Page } from "./fixtures";
 
 // New people: a customer or salesperson's name can be corrected on the confirm card, and a salesperson is linked to
 // the products they supply, by voice command or by ticking them.
@@ -28,6 +28,7 @@ test("a new customer's name can be corrected on the confirm card", async ({ page
   await expect(name).toHaveValue("Meena");
   await name.fill("Meena Kumari");
   await page.getByLabel("Mobile number (needed)").fill("9876512345");
+  await checkPhone(page);
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText("Meena Kumari", { exact: false }).first()).toBeVisible();
   const people = (await (await page.request.get(`${API}/customers`)).json()) as { name: string; phone: string }[];
@@ -39,7 +40,7 @@ test("a salesperson added by command, with the name corrected and their products
   await expect(page.getByText("Add salesperson Kumar Agencies for", { exact: false })).toBeVisible();
   await page.getByLabel("Name (you can correct it)").fill("Kumar Traders");
   await page.getByRole("button", { name: "Confirm" }).click();
-  await expect(page.getByText("Salesperson Kumar Traders saved.")).toBeVisible();
+  await expect(page.getByText("Kumar Traders saved. Supplies:", { exact: false })).toBeVisible();
   const kumar = (await suppliers(page)).find((s) => s.name === "Kumar Traders")!;
   expect(kumar.phone).toBe("919876543210");
   expect(kumar.items.join(",")).toMatch(/Maggi/);

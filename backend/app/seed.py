@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session, delete, select
 
-from .models import Customer, Distributor, Item, Note, ChatMessage, Order, Pin, Purchase, Sale, ShopSetting, ShopWord, Transaction
+from .models import Customer, Distributor, Item, Note, ChatMessage, Order, Pin, Purchase, Sale, ShopSetting, Transaction, NameScript, CustomerEdit, PhoneCheck, SupplierEntry
 
 DISTRIBUTORS = [
     ("Agarwal Traders", "919999900001"),
@@ -44,7 +44,6 @@ CUSTOMERS = [
     ("Anita Joshi", "919888800008", [(8, "udhaar", 875, "Ration"), (0, "payment", 200, "UPI")]),
 ]
 
-SHOP_WORDS = [("Pinku ki mummy", "customer", "Sunita Verma"), ("kanda", "item", "Onion")]
 
 
 def _at(now: datetime, days_ago: int, minutes_before: int) -> datetime:
@@ -114,10 +113,6 @@ def seed_data(session: Session) -> None:
                              lines=[{"item_id": items[n].id, "name": n, "qty": q, "unit": items[n].unit,
                                      "rate": round(items[n].price * 0.8), "note": ""} for n, q in lines]))
 
-    for word, target_type, target_name in SHOP_WORDS:
-        target = customers[target_name] if target_type == "customer" else items[target_name]
-        session.add(ShopWord(word=word, target_type=target_type, target_id=target.id))
-
     session.commit()
 
 
@@ -127,7 +122,7 @@ def seed_if_empty(session: Session) -> None:
 
 
 def reset_data(session: Session) -> None:
-    for model in (Pin, ShopSetting, ChatMessage, Note, Purchase, ShopWord, Order, Sale, Transaction, Item, Customer, Distributor):
+    for model in (CustomerEdit, PhoneCheck, SupplierEntry, NameScript, Pin, ShopSetting, ChatMessage, Note, Purchase, Order, Sale, Transaction, Item, Customer, Distributor):
         session.exec(delete(model))
     session.commit()
     seed_data(session)

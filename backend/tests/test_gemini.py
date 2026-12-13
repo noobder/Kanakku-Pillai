@@ -53,7 +53,7 @@ def test_meaning_comes_from_gemini_and_names_are_matched_to_khatas(client, gemin
     assert request.headers["x-goog-api-key"] == KEY
     assert sent["model"] == "gemini-3.5-flash-lite" and sent["store"] is False
     assert sent["response_format"]["mime_type"] == "application/json"
-    assert "Sunita Verma" in sent["system_instruction"] and "Pinku ki mummy" in sent["system_instruction"]
+    assert "Sunita Verma" in sent["system_instruction"]
     assert "put 200 on his tab" in sent["input"] and "en-IN" in sent["input"]
     assert KEY not in request.content.decode()
 

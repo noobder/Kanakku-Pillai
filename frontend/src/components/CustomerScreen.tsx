@@ -2,6 +2,7 @@ import { api } from "../lib/api";
 import { inr, when } from "../lib/format";
 import { languageInfo, useI18n } from "../lib/i18n";
 import { useData } from "../lib/useData";
+import { localName } from "../lib/names";
 
 /** The person being talked about: number, balance and latest entries. */
 export default function CustomerScreen({ id, version }: { id: number; version: number }) {
@@ -13,7 +14,7 @@ export default function CustomerScreen({ id, version }: { id: number; version: n
   if (!data?.person) return null;
   return (
     <section data-testid="customer-screen" aria-label={t.dup.screen} className="rise mb-4 rounded-2xl border-2 border-brand p-4">
-      <p className="text-lg font-bold">{data.person.name}</p>
+      <p className="text-lg font-bold">{localName(data.person.name)}</p>
       <p className="text-sm text-slate-600">{data.person.phone ? `+${data.person.phone}` : t.dup.noNumber}</p>
       <p className="mt-1 text-sm text-slate-600">{t.dup.owes}</p>
       <p className="text-3xl font-extrabold">{inr(data.person.balance)}</p>

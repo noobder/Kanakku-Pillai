@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "./fixtures";
+import { checkPhone, expect, test, type Page } from "./fixtures";
 
 const API = "http://localhost:8000";
 
@@ -85,10 +85,13 @@ test("add a customer from the Credit page", async ({ page }) => {
   await page.getByRole("button", { name: "Add customer" }).click();
   await page.getByLabel("Customer name").fill("Ramesh Kumar");
   await page.getByLabel("Mobile number").fill("9888800002"); // Sunita's number
+  await checkPhone(page);
   await page.getByRole("button", { name: "Save customer" }).click();
   await expect(page.getByRole("alert")).toContainText("Sunita Verma");
   await page.getByLabel("Customer name").fill("Meena Kumari");
   await page.getByLabel("Mobile number").fill("98765 43210");
+  await expect(page.getByRole("button", { name: "Save customer" })).toBeDisabled();
+  await checkPhone(page);
   await page.getByRole("button", { name: "Save customer" }).click();
   await expect(page.getByRole("status")).toContainText("Meena Kumari was added.");
 });

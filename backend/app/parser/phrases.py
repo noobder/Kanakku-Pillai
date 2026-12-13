@@ -64,9 +64,17 @@ DISCOUNT = [re.compile(p, _FLAGS) for p in (
     rf"^(?:please )?give (?:a )?(?:rs\.? ?|₹ ?)?(?P<amount>\d+(?:\.\d+)?)(?: rupees?| rs)? discount (?:to|for) (?P<name>[^\d,]+?){_TELL}$",
     rf"^(?:please )?give (?:a )?discount of (?:rs\.? ?|₹ ?)?(?P<amount>\d+(?:\.\d+)?)(?: rupees?| rs)? (?:to|for) (?P<name>[^\d,]+?){_TELL}$",
 )]
+STATEMENT = [re.compile(p, _FLAGS) for p in (
+    r"^(?:please )?send (?P<name>[^\d]+?)(?:'s)? (?:the )?(?:details of (?:what|the products) (?:he|she|they) (?:bought|purchased)|purchase details|purchases|statement|account details|bill details)(?: on whatsapp)?$",
+    r"^(?:please )?send (?:the )?(?:purchase details|purchases|statement|account details|bill details|details of (?:the )?(?:products|purchases)) to (?P<name>[^\d]+?)(?: on whatsapp)?$",
+)]
 MESSAGE = [re.compile(p, _FLAGS) for p in (
     r"^(?:please )?send (?:a )?(?:payment )?(?:reminder|message|msg|whatsapp(?: message)?|whatsapp reminder) to (?P<name>[^\d]+?)$",
     r"^(?:please )?(?:remind|message|whatsapp) (?P<name>[^\d]+?)(?: (?:on|by) whatsapp)?(?: about (?:his|her|their|the) (?:dues|balance|account|payment))?$",
+)]
+EDIT_NUMBER = [re.compile(p, _FLAGS) for p in (
+    r"^(?:please )?(?:change|update|set|correct|add) (?P<name>[^\d]+?)(?:'s| ka| ki)? (?:mobile |phone )?number(?: to| as| is)? (?P<phone>\+?\d[\d\s-]{8,}\d)$",
+    r"^(?P<name>[^\d]+?)(?:'s| ka| ki) (?:new )?(?:mobile |phone )?number (?:is )?(?P<phone>\+?\d[\d\s-]{8,}\d)(?: hai)?(?:,? (?:update|change|save) (?:karo|kar do|it))?$",
 )]
 PIN = re.compile(r"^(?:please )?pin (?:the |a |my )?(?P<what>.+?)(?: (?:on|to) (?:the |my )?(?:planning |notice )?board)?$", _FLAGS)
 PIN_WORDS = [("this", "screen"), ("screen", "screen"), ("that", "screen"), ("it", "screen"),
@@ -124,6 +132,13 @@ def phrase_intent(text: str) -> Optional[Intent]:
         if found := pattern.match(said):
             return Intent(type="give_discount", customer=_named(found["name"]), amount=float(found["amount"]),
                           notify=bool(found["notify"]), confidence=0.9)
+    for pattern in EDIT_NUMBER:
+        if found := pattern.match(said):
+            return Intent(type="edit_customer", customer=_named(found["name"]), phone=re.sub(r"[\s-]", "", found["phone"]),
+                          confidence=0.9)
+    for pattern in STATEMENT:
+        if found := pattern.match(said):
+            return Intent(type="send_message", customer=_named(found["name"]), note="purchases", confidence=0.9)
     for pattern in MESSAGE:
         if found := pattern.match(said):
             return Intent(type="send_message", customer=_named(found["name"]), confidence=0.9)

@@ -79,14 +79,6 @@ def test_what_the_books_cannot_answer_is_said_plainly(session):
     assert result["view"] is None and "per customer, not per product" in result["problem"]
 
 
-def test_retrieval_puts_the_shops_nicknames_in_front_of_the_model(session, client):
-    client.post("/shop-words", json={"word": "Pinku ki mummy", "target_type": "customer", "target_id": 1})
-    planner = Planner({"action": "show", "view": "customer", "customer": "Ramesh Kumar"})
-    use_models(chat=planner, embeddings=DeterministicFakeEmbedding(size=32))
-    screen.run(session, "show pinku ki mummy's account")
-    assert '"Pinku ki mummy" is the shop\'s word for the customer' in planner.context
-
-
 def test_hybrid_search_finds_names_guide_passages_and_earlier_talk(session):
     use_models(embeddings=DeterministicFakeEmbedding(size=32))
     assert any("Ramesh Kumar" in line for line in knowledge.search_shop(session, "rames kumar"))

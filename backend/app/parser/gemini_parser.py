@@ -22,7 +22,7 @@ BUSY = {500, 502, 503, 504}  # Google says "high demand, try again later"
 RETRY_PAUSE = 0.6
 TIMEOUT_SECONDS = 12.0
 UNITS = ["kg", "g", "litre", "packet", "piece", "case", "dozen"]
-CHANGES_DATA = {"add_credit", "record_payment", "record_sale", "place_order", "add_customer", "add_supplier", "give_discount", "send_message",
+CHANGES_DATA = {"add_credit", "record_payment", "record_sale", "place_order", "add_customer", "edit_customer", "add_supplier", "supplier_bill", "pay_supplier", "give_discount", "send_message",
                 "add_product", "add_stock", "set_stock", "set_price", "leave_note"}
 MIN_CONFIDENCE = 0.5  # the owner still has to confirm every change
 
@@ -57,15 +57,26 @@ type:
 - set_stock: correct how much there is. "Maggi stock is 40 now".
 - set_price: change a selling price. "Maggi is 15 rupees from today". Put the money in `price`, not amount.
 - add_customer: open an account for a new person, without any amount. "add new customer Meena Kumari".
+- edit_customer: change or add the mobile number (or the name) of a customer who already has an account.
+  customer = their name now, phone = the new number, note = the new name only if the name changes.
+  "change Akash's number to 9876543210", "Jiwa Kumar ka number 98765 43210 hai, update karo".
 - add_supplier: add a salesperson, supplier, distributor or agent the SHOP buys from. customer = their name,
   phone = their number, items = the products they supply (qty 1). "add salesman Kumar 9876543210 for Maggi and Atta".
+  Also to add products to a salesperson who is already saved.
+- supplier_bill: the SHOP bought goods from a vendor or salesperson and owes them for it. customer = the vendor,
+  items = what was bought with qty and unit, amount = the bill's total in rupees. "Raju se 10 kilo cheeni 400 mein
+  liya, baad mein dena hai". The goods are added to stock.
+- pay_supplier: the SHOP paid money to a vendor or salesperson. customer = the vendor, amount, mode cash or upi.
+  "paid Raju 500", "Agarwal ko 2000 de diye".
 - leave_note: leave a message for the owner or admin ("tell the owner the milk man did not come"). note = the
   message itself, in the speaker's own words and language.
 - open_page: asks to open or go to a screen by name ("open the notes", "go to products"). page = home, dashboard, credit, products, orders, accounts (sales totals), notes,
   settings or board (planning board with analysis charts and pinned cards).
 - give_discount: reduce what a customer owes ("give Ramesh 100 rupees discount", "Akash ka 50 chhod do").
   customer, amount; notify = true if they also want the customer told ("and send him a message").
-- send_message: send a customer a WhatsApp message or reminder about their account. customer.
+- send_message: send a customer a WhatsApp message or reminder about their account. customer. note = "purchases"
+  when the owner wants the customer sent what they bought / their account entries / a statement; otherwise leave
+  note empty (a reminder of what they owe).
 - show: wants to SEE, display or list figures or details on screen: monthly sales, daily sales, all customers, one
   person's details or account, one month's credit, products, one product, workers' notes, restock orders. chart =
   sales_by_month, sales_by_day, customers, customer (customer = name), credit_by_month, products, product (item =
@@ -94,7 +105,6 @@ Rules:
   replace it with a different but similar name from the list (Rakesh is not Ramesh, Mohan Sharma is not Sharma ji).
 - item and items[].item: use the item name from the shop list that is meant, in any language
   (சர்க்கரை, चीनी, cheeni = Sugar). If it is not in the list, give the name as said.
-- Shop words are the owner's own nicknames and local words; apply them.
 - amount is money in rupees. qty is a count or weight of goods. Never put a quantity in amount.
 - Understand spoken numbers in all three languages: "saade teen sau" = 350, "paune do sau" = 175,
   "ஐநூற்றி இருபத்தைந்து" = 525.
@@ -214,8 +224,6 @@ def _shop_data(context: ShopContext) -> str:
         {
             "customers": [c.name for c in context.customers],
             "items": [{"name": i.name, "unit": i.unit, "also_called": i.aliases} for i in context.items],
-            "shop_words": [{"word": w.word, "means": w.target_name, "kind": w.target_type}
-                           for w in context.shop_words],
         },
         ensure_ascii=False,
     )
@@ -223,7 +231,7 @@ def _shop_data(context: ShopContext) -> str:
 
 LANGUAGE_NAMES = {"en-IN": "English", "hi-IN": "Hindi (Devanagari script)", "ta-IN": "Tamil (Tamil script)"}
 
-ANSWER_INSTRUCTIONS = """You are Kanakku Pillai, the assistant of an Indian kirana shop owner. Reply in {language}, in
+ANSWER_INSTRUCTIONS = """You are {bot}, the assistant of an Indian kirana shop owner. Reply in {language}, in
 at most three short sentences that sound natural when read aloud. For anything about the shop use ONLY the shop data:
 prefer the ready totals and never add up entries yourself when a total is given. Write money as plain digits followed
 by the word for rupees. Never invent a name or a number; if the data does not contain the answer, say so. Small talk
@@ -314,7 +322,9 @@ class GeminiParser(Parser):
     def answer(self, text: str, snapshot: dict) -> str:
         """A spoken-style answer to a question, from the shop's current figures."""
         language = LANGUAGE_NAMES.get(self.language or "", "the language of the question")
-        system = (f"{ANSWER_INSTRUCTIONS.format(language=language)}\n\n"
+        bot = snapshot.get("assistant_name") or "Kanakku Pillai"
+        system = (f"{ANSWER_INSTRUCTIONS.format(language=language, bot=bot)}\n"
+                  "In Hindi or Tamil, write people's and products' names in that script.\n\n"
                   f"Shop data:\n{json.dumps(snapshot, ensure_ascii=False)}")
         said = f"{_history(self.history)}Question: {text}"
         try:
@@ -344,7 +354,7 @@ class GeminiParser(Parser):
             period=(result.period or "").strip()[:21] or None if result.type == "show" else None,
             page=page_id(result.page) if result.type == "open_page" else None,
             phone=(result.phone or "").strip()[:25] or None,
-            items=lines if result.type in ("place_order", "bill", "add_supplier") else [], confidence=confidence, parser="llm",
+            items=lines if result.type in ("place_order", "bill", "add_supplier", "supplier_bill") else [], confidence=confidence, parser="llm",
             bill_op=result.bill_op if result.type == "bill" and result.bill_op in BILL_OPS else None,
             mode=result.mode if result.mode in ("cash", "upi") else None,
             reply=reply if result.type == "unknown" else None,

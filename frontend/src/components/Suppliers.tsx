@@ -1,9 +1,11 @@
-import { Pencil, Phone, UserPlus } from "lucide-react";
+import { BookOpen, Pencil, Phone, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Card, ErrorNote, Loading } from "./ui";
 import { api, type Supplier } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useData } from "../lib/useData";
+import { inr } from "../lib/format";
+import VendorAccount from "./VendorAccount";
 
 const FIELD = "min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-brand";
 
@@ -61,6 +63,7 @@ export default function Suppliers({ version, onChanged }: { version: number; onC
   const r = t.restock;
   const { data, error } = useData(api.suppliers, [version]);
   const [editing, setEditing] = useState<Supplier | "new">();
+  const [opened, setOpened] = useState<number>();
   const done = () => {
     setEditing(undefined);
     onChanged();
@@ -83,7 +86,8 @@ export default function Suppliers({ version, onChanged }: { version: number; onC
           editing !== "new" && editing?.id === s.id ? (
             <SupplierForm key={s.id} supplier={s} suppliers={data ?? []} onDone={done} onCancel={() => setEditing(undefined)} />
           ) : (
-            <Card key={s.id}>
+            <div key={s.id} data-supplier={s.name}>
+            <Card className="h-full">
               <div className="flex items-start justify-between gap-2">
                 <p className="min-w-0 break-words text-lg font-bold">{s.name}</p>
                 <button onClick={() => setEditing(s)} aria-label={`${t.products.edit}: ${s.name}`} className="flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-slate-100">
@@ -97,7 +101,18 @@ export default function Suppliers({ version, onChanged }: { version: number; onC
               )}
               {s.upi_id && <p className="break-all text-sm font-medium">UPI: {s.upi_id}</p>}
               <p className="text-sm text-slate-600">{s.items.join(", ") || r.noItems}</p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span data-testid="vendor-owed" className={`rounded-full px-3 py-1 text-sm font-bold ${s.owed > 0 ? "bg-red-50 text-red-700" : "bg-green-50 text-green-800"}`}>
+                  {s.owed > 0 ? t.vendor.owes(inr(s.owed)) : t.vendor.clear}
+                </span>
+                <button type="button" onClick={() => setOpened(opened === s.id ? undefined : s.id)} aria-expanded={opened === s.id}
+                  className="flex min-h-10 items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold">
+                  <BookOpen className="size-4" /> {opened === s.id ? t.vendor.hide : t.vendor.account}
+                </button>
+              </div>
+              {opened === s.id && <VendorAccount supplier={s} onChanged={onChanged} />}
             </Card>
+            </div>
           ),
         )}
       </div>

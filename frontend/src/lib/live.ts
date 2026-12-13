@@ -7,7 +7,7 @@ export type LiveState = "connecting" | "listening" | "speaking" | "ended";
 export type LiveProblem = "bad_key" | "quota" | "model" | "unavailable" | "ended" | "mic" | "idle";
 
 export interface ToolResult {
-  status: "needs_confirmation" | "saved" | "answer" | "not_possible" | "failed";
+  status: "needs_confirmation" | "saved" | "answer" | "not_possible" | "failed" | "updated";
   message: string;
 }
 
@@ -22,6 +22,8 @@ export interface LiveHandlers {
   /** The owner said yes (checked by the backend): save it. */
   onConfirm: (id: string) => Promise<ToolResult>;
   onCancel: (id: string) => void;
+  /** The owner corrected the name, number or code on the waiting card. */
+  onCorrect?: (card: string, fields: { name?: string; phone?: string; code?: string }) => Promise<ToolResult>;
   /** Gemini is reading the books or the news to answer. */
   onLookup?: (what: string, detail: string) => void;
   /** Gemini put something on the big screen: figures from the books, for the planning board. */
@@ -217,6 +219,13 @@ export function startConversation(
       case "confirm": {
         const result = await handlers.onConfirm(message.id).catch(failed);
         send({ type: "result", id: message.call, ...result });
+        break;
+      }
+      case "correct": {
+        const result = handlers.onCorrect
+          ? await handlers.onCorrect(message.card, message.fields ?? {}).catch(failed)
+          : { status: "failed" as const, message: "The card cannot be changed by voice here." };
+        send({ type: "result", id: message.id, ...result });
         break;
       }
       case "show":

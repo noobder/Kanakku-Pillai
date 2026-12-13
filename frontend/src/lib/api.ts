@@ -3,13 +3,14 @@
 import { geminiKey } from "./gemini";
 import { setToken, token } from "./session";
 import { languageInfo, storedLanguage, STRINGS } from "./i18n";
+import { passFor, usedPass, type CodeSent } from "./otp";
 
 const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export type IntentType =
    | "bill"
   | "add_credit" | "record_payment" | "check_balance" | "record_sale" | "stock_check"
-  | "place_order" | "daily_summary" | "add_customer" | "add_supplier" | "question" | "give_discount" | "send_message" | "pin" | "show" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
+  | "place_order" | "daily_summary" | "add_customer" | "edit_customer" | "add_supplier" | "supplier_bill" | "pay_supplier" | "question" | "give_discount" | "send_message" | "pin" | "show" | "add_product" | "add_stock" | "set_stock" | "set_price" | "leave_note" | "open_page" | "confirm" | "cancel" | "unknown";
 
 export type ParserName = "llm" | "rules";
 
@@ -149,14 +150,6 @@ export interface UpiResult {
   new_balance: number;
 }
 
-export interface ShopWord {
-  id: number;
-  word: string;
-  target_type: "customer" | "item";
-  target_id: number;
-  target_name: string;
-}
-
 export interface User {
   id: number;
   name: string;
@@ -222,7 +215,29 @@ export interface Supplier {
   upi_id: string;
   items: string[];
   item_ids: number[];
+  owed: number; // what the shop owes them: goods bought minus money paid
 }
+
+export interface VendorEntry {
+  id: number;
+  type: "bill" | "payment";
+  amount: number;
+  mode: string | null;
+  lines: { item_id: number | null; name: string; qty: number; unit: string; rate: number | null }[];
+  note: string;
+  purchase_id: number | null;
+  user_name: string;
+  created_at: string;
+}
+
+export interface VendorAccount extends Supplier {
+  bought: number;
+  paid: number;
+  entries: VendorEntry[];
+  products: { name: string; qty: number; unit: string; rupees: number; last_rate: number | null; last_date: string | null }[];
+}
+
+export interface CustomerEdit { when: string; by: string; old_name: string; name: string; old_phone: string; phone: string }
 
 export interface PurchaseLine { item_id: number; name: string; qty: number; unit: string; rate: number | null; note: string }
 
@@ -249,7 +264,7 @@ export interface PurchaseChange {
   paid?: boolean;
 }
 
-export interface Shop { shop_name: string; owner_name: string; owner_phone: string; whatsapp_auto: boolean }
+export interface Shop { shop_name: string; owner_name: string; owner_phone: string; bot_name: string; auto_bill: boolean; whatsapp_auto: boolean }
 export interface MessageResult { sent: boolean; problem: string | null; text: string; whatsapp_url: string }
 export interface Headline { headline: string; source: string; published: string }
 export const CHARTS = ["sales_trend", "payment_split", "top_products", "slow_products", "top_credit", "credit_flow"] as const;
@@ -267,10 +282,10 @@ export interface Analysis {
 export const VIEWS = ["sales_by_month", "sales_by_day", "customers", "customer", "credit_by_month", "products", "product", "notes", "orders", "workers", "worker", "income_expense"] as const;
 /** Views about one month: their subject is the month, shown as a date. */
 export const MONTH_VIEWS: readonly string[] = ["credit_by_month", "income_expense"];
-export type ViewName = (typeof VIEWS)[number] | "custom";
-export interface ViewParams { customer?: string; item?: string; worker?: string; month?: string; from_date?: string; to_date?: string; spec?: string }
+export type ViewName = (typeof VIEWS)[number] | "custom" | "analysis";
+export interface ViewParams { customer?: string; item?: string; worker?: string; month?: string; from_date?: string; to_date?: string; spec?: string; question?: string; sql?: string; show?: string; title?: string }
 /** What the screen agent decided for the owner's words. */
-export interface ScreenAnswer { action: "show" | "custom" | "pin" | "none"; view: View | null; say: string; problem: string }
+export interface ScreenAnswer { action: "show" | "custom" | "pin" | "none" | "analysis"; view: View | null; say: string; problem: string }
 export type ViewRow = Record<string, string | number | boolean | null>;
 /** Something the owner asked to see, worked out from the books by the backend. */
 export interface View {
@@ -279,10 +294,13 @@ export interface View {
   subject: string | null;
   phone: string;
   period: { from: string; to: string } | null;
-  stats: { key: string; value: string | number; money: boolean }[];
-  chart: { type: "bar" | "line"; x: string; series: string[]; stacked: boolean; rows?: number; data?: ViewRow[]; money?: boolean; name?: string } | null;
-  columns: { key: string; money?: boolean; private?: boolean }[];
+  stats: { key: string; value: string | number; money: boolean; label?: string | null }[];
+  chart: { type: "bar" | "line" | "area" | "pie"; x: string; series: string[]; stacked: boolean; rows?: number; data?: ViewRow[]; money?: boolean; name?: string; horizontal?: boolean; color?: string | null } | null;
+  columns: { key: string; money?: boolean; private?: boolean; label?: string | null }[];
   rows: ViewRow[];
+  answer?: string; // the data analyst's spoken answer
+  sql?: string; // the analyst's query: how the figures were worked out
+  parts?: ("stats" | "chart" | "table")[]; // what the owner asked to see; all of them if not said
 }
 export interface Pin {
   id: number;
@@ -311,6 +329,14 @@ export function onConnectionChange(listener: Listener) {
 }
 
 const keyHeader = (key: string): Record<string, string> => (key ? { "X-Gemini-Key": key } : {});
+
+/** Sends the pass for a number checked with a code (see lib/otp), and forgets it once it was used. */
+async function withPass<T>(phone: string | undefined, send: (token: string) => Promise<T>): Promise<T> {
+  const token = passFor(phone);
+  const result = await send(token);
+  if (token) usedPass(phone);
+  return result;
+}
 
 async function request<T>(path: string, method = "GET", body?: unknown, extra: Record<string, string> = {}): Promise<T> {
   const lang = storedLanguage();
@@ -364,6 +390,11 @@ export async function downloadFile(path: string): Promise<void> {
 
 export const api = {
   suppliers: () => request<Supplier[]>("/suppliers"),
+  vendorAccount: (id: number) => request<VendorAccount>(`/suppliers/${id}/account`),
+  addVendorBill: (id: number, body: { lines: { item_id?: number; name?: string; qty: number; unit?: string; rate?: number }[]; amount?: number; add_stock?: boolean; note?: string }) =>
+    request<VendorAccount>(`/suppliers/${id}/bills`, "POST", body),
+  payVendor: (id: number, body: { amount: number; mode: "cash" | "upi" | "bank"; note?: string }) =>
+    request<VendorAccount>(`/suppliers/${id}/payments`, "POST", body),
   saveSupplier: (body: { name: string; phone: string; upi_id: string; item_ids?: number[] }, id?: number) =>
     request<Supplier>(id ? `/suppliers/${id}` : "/suppliers", id ? "PATCH" : "POST", body),
   purchases: () => request<Purchase[]>("/purchases"),
@@ -399,7 +430,14 @@ export const api = {
   checkGemini: (key: string) =>
     request<{ ok: boolean; error: string | null }>("/gemini/check", "POST", undefined, keyHeader(key)),
   customers: () => request<Customer[]>("/customers"),
-  addCustomer: (body: { name: string; phone: string }) => request<Customer>("/customers", "POST", body),
+  addCustomer: (body: { name: string; phone: string }) =>
+    withPass(body.phone, (phone_token) => request<Customer>("/customers", "POST", { ...body, phone_token })),
+  editCustomer: (id: number, body: { name: string; phone: string }) =>
+    withPass(body.phone, (phone_token) => request<Customer>(`/customers/${id}`, "PATCH", { ...body, phone_token })),
+  customerEdits: (id: number) => request<CustomerEdit[]>(`/customers/${id}/edits`),
+  otpSettings: () => request<{ required: boolean; sent_by: CodeSent["sent_by"] }>("/otp"),
+  otpSend: (phone: string) => request<CodeSent>("/otp/send", "POST", { phone }),
+  otpVerify: (phone: string, code: string) => request<{ token: string; phone: string }>("/otp/verify", "POST", { phone, code }),
   transactions: (customerId: number) => request<Transaction[]>(`/customers/${customerId}/transactions`),
   addTransaction: (body: {
     customer_id?: number;
@@ -408,12 +446,12 @@ export const api = {
     type: "udhaar" | "payment";
     amount: number;
     mode?: "cash" | "upi" | "discount";
-  }) => request<{ customer: Customer }>("/transactions", "POST", body),
+  }) => withPass(body.customer_phone, (phone_token) => request<{ customer: Customer }>("/transactions", "POST", { ...body, phone_token })),
   items: () => request<Item[]>("/items"),
   addBill: (body: { lines: { item_id: number; qty: number; unit: string }[]; mode: "cash" | "upi" | "credit"; customer_id?: number; customer_name?: string; customer_phone?: string }) =>
-    request<{ total: number; customer_id: number | null; items: Item[] }>("/bills", "POST", body),
+    withPass(body.customer_phone, (phone_token) => request<{ total: number; customer_id: number | null; items: Item[] }>("/bills", "POST", { ...body, phone_token })),
   addSale: (body: { item_id: number; qty: number; unit: string | null; mode: "cash" | "upi" | "credit"; customer_id?: number; customer_phone?: string; amount?: number }) =>
-    request<{ sale: { amount: number }; item: Item }>("/sales", "POST", body),
+    withPass(body.customer_phone, (phone_token) => request<{ sale: { amount: number }; item: Item }>("/sales", "POST", { ...body, phone_token })),
   distributors: () => request<Distributor[]>("/distributors"),
   orders: () => request<Order[]>("/orders"),
   createOrders: (lines: { item_id: number; qty: number; unit: string | null }[]) =>
@@ -422,15 +460,14 @@ export const api = {
   today: () => request<TodaySummary>("/summary/today"),
   week: () => request<DaySales[]>("/summary/week"),
   simulateUpi: () => request<UpiResult>("/upi/simulate", "POST"),
-  shopWords: () => request<ShopWord[]>("/shop-words"),
-  addShopWord: (body: { word: string; target_type: ShopWord["target_type"]; target_id: number }) =>
-    request<ShopWord>("/shop-words", "POST", body),
-  deleteShopWord: (id: number) => request<void>(`/shop-words/${id}`, "DELETE"),
   reset: () => request<{ ok: boolean }>("/reset", "POST"),
   shop: () => request<Shop>("/shop"),
+  names: (lang: string) => request<{ forms: Record<string, string>; pending: boolean }>(`/names?lang=${lang}`),
   saveShop: (body: Omit<Shop, "whatsapp_auto">) => request<Shop>("/shop", "PUT", body),
-  message: (customerId: number, kind: "balance" | "discount" = "balance", amount = 0) =>
+  message: (customerId: number, kind: "balance" | "discount" | "statement" = "balance", amount = 0) =>
     request<MessageResult>(`/customers/${customerId}/message`, "POST", { kind, amount }),
+  billMessage: (customerId: number, lines: { item_id: number; qty: number; unit: string; amount?: number }[], mode: "credit" | "cash" | "upi") =>
+    request<MessageResult>(`/customers/${customerId}/message`, "POST", { kind: "bill", lines, mode }),
   analysis: () => request<Analysis>("/analysis"),
   news: (topic = "") => request<Headline[]>(`/news?topic=${encodeURIComponent(topic)}`),
   pins: () => request<Pin[]>("/pins"),
@@ -438,7 +475,7 @@ export const api = {
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
     return request<View>(`/views/${encodeURIComponent(name)}${query ? `?${query}` : ""}`);
   },
-  screen: (body: { question?: string } & ViewParams & { view?: string }) => request<ScreenAnswer>("/screen", "POST", body),
+  screen: (body: { question?: string; previous?: { question: string; sql: string; show: string } } & ViewParams & { view?: string }) => request<ScreenAnswer>("/screen", "POST", body, keyHeader(geminiKey())),
   addPin: (body: { kind: Pin["kind"]; ref?: string; text?: string; source?: string; params?: ViewParams }) => request<Pin>("/pins", "POST", body),
   movePin: (id: number, body: { x?: number; y?: number; color?: string }) => request<Pin>(`/pins/${id}`, "PATCH", body),
   removePin: (id: number) => request<void>(`/pins/${id}`, "DELETE"),

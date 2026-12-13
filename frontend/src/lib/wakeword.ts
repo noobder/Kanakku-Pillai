@@ -45,6 +45,12 @@ export class Bursts {
     if (this.kept.length > this.longest) {
       // a whole sentence, not a word on its own: wait for it to finish, then start afresh
       if (this.quietFrames >= 30) this.reset();
+      else if (this.kept.length > this.longest * 3) {
+        // Never quiet again for this long: the room got louder (a fan, a TV), not one long sentence. Take the new
+        // sound as the background, or "quiet" would never come and the wake word would stop working for good.
+        this.noise = Math.max(this.noise, db - 3);
+        this.reset();
+      }
       return;
     }
     if (this.quietFrames >= 30) {
@@ -76,7 +82,7 @@ function join(frames: Float32Array[]): Float32Array {
 // ---------------------------------------------------------------- the microphone
 type Mic = { stop: () => void };
 
-async function microphone(onFrame: (frame: Float32Array) => void): Promise<Mic> {
+async function microphone(onFrame: (frame: Float32Array) => void, onLost: () => void = () => {}): Promise<Mic> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   });
@@ -91,8 +97,24 @@ async function microphone(onFrame: (frame: Float32Array) => void): Promise<Mic> 
   };
   audio.createMediaStreamSource(stream).connect(worklet);
   await audio.resume();
+  // The browser can suspend the sound (the computer slept, another tab took the microphone) or end the
+  // microphone (unplugged, permission changed). Either way the frames stop: say so, to start again.
+  let lost = false;
+  const lose = () => {
+    if (!lost) {
+      lost = true;
+      onLost();
+    }
+  };
+  stream.getTracks().forEach((track) => track.addEventListener("ended", lose));
+  audio.onstatechange = () => {
+    if (audio.state === "suspended") void audio.resume().catch(lose);
+    if (audio.state === "closed") lose();
+  };
   return {
     stop: () => {
+      lost = true;
+      audio.onstatechange = null;
       worklet.port.onmessage = null;
       stream.getTracks().forEach((track) => track.stop());
       void audio.close();
@@ -106,11 +128,16 @@ export function listenForKanakku(onWake: (rest: string) => void, onBlocked: (rea
   let stopped = false;
   let mic: Mic | undefined;
   let busy = false; // one burst at a time; while one is being checked, the next is skipped
+  let lastFrame = Date.now();
+  // The assistant's own last words can still be coming out of the speaker when listening starts: let them finish.
+  const from = Date.now() + 2000;
   const bursts = new Bursts((samples) => {
-    if (stopped || busy || samples.length > RATE * 4.5) return;
+    if (stopped || busy || samples.length > RATE * 4.5 || Date.now() < from) return;
     busy = true;
     const pcm = Int16Array.from(samples, (s) => Math.max(-1, Math.min(1, s)) * 0x7fff);
-    api.wake(pcm).then(
+    // A check that never answers must not keep `busy` set for ever: give up on it after a few seconds.
+    const giveUp = new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("slow")), 8000));
+    Promise.race([api.wake(pcm), giveUp]).then(
       (result) => {
         busy = false;
         if (stopped) return;
@@ -125,13 +152,38 @@ export function listenForKanakku(onWake: (rest: string) => void, onBlocked: (rea
       },
     );
   }, undefined, 420);
+  let watchdog = 0;
   function stop() {
     stopped = true;
+    window.clearInterval(watchdog);
     mic?.stop();
   }
-  microphone((frame) => !stopped && bursts.push(frame)).then(
-    (opened) => (stopped ? opened.stop() : (mic = opened)),
-    (error: Error) => !stopped && onBlocked(error.name === "NotFoundError" ? "audio-capture" : "not-allowed"),
-  );
+  let opening = false;
+  function open() {
+    if (stopped || opening) return;
+    opening = true;
+    mic?.stop();
+    mic = undefined;
+    lastFrame = Date.now();
+    microphone((frame) => {
+      lastFrame = Date.now();
+      if (!stopped) bursts.push(frame);
+    }, () => window.setTimeout(open, 500)).then(
+      (opened) => {
+        opening = false;
+        if (stopped) opened.stop();
+        else mic = opened;
+      },
+      (error: Error) => {
+        opening = false;
+        if (!stopped) onBlocked(error.name === "NotFoundError" ? "audio-capture" : "not-allowed");
+      },
+    );
+  }
+  open();
+  // No sound frames for a while although the tab is open: the microphone went away quietly. Open it again.
+  watchdog = window.setInterval(() => {
+    if (!stopped && !document.hidden && mic && Date.now() - lastFrame > 4000) open();
+  }, 2000);
   return { stop };
 }

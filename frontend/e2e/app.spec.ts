@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "./fixtures";
+import { checkPhone, expect, phonePass, test, type Page } from "./fixtures";
 import { STRINGS } from "../src/lib/i18n";
 
 const API = "http://localhost:8000";
@@ -49,8 +49,8 @@ test("nothing is saved on cancel or negation", async ({ page }) => {
 });
 
 test("goods on credit lower the stock, and two people with one name are told apart", async ({ page }) => {
-  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876501111" } });
-  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876502222" } });
+  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876501111", phone_token: await phonePass(page.request, "9876501111") } });
+  await page.request.post(`${API}/customers`, { data: { name: "Akash", phone: "9876502222", phone_token: await phonePass(page.request, "9876502222") } });
   await say(page, "Akash ka 50 udhaar likho");
   await page.getByRole("button", { name: /Akash .*2222/ }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
@@ -82,6 +82,8 @@ test("a bill goes on a first-time customer's account with their number", async (
   await say(page, "add it to Selvi account");
   await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
   await page.getByLabel("Mobile number (needed)").fill("9000000088");
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled(); // not until the number is checked
+  await checkPhone(page);
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByTestId("bill")).toHaveCount(0);
   expect(await balance(page, "Selvi")).toBe(28);
@@ -156,23 +158,11 @@ test("unknown command offers four examples that run", async ({ page }) => {
   await expect(page.getByText("Gupta ji owes ₹1,740.")).toBeVisible();
 });
 
-test("shop words: add, use, reject command words, delete", async ({ page }) => {
+test("Settings no longer has shop words", async ({ page }) => {
   await openTab(page, "Shabd");
-  const word = page.getByLabel("Word", { exact: true });
-  const meaning = page.getByLabel("Meaning");
-  await word.fill("do");
-  await meaning.selectOption({ label: "Gupta ji" });
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("command word");
-  await word.fill("Chhotu ke papa");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Word saved");
-  await openTab(page, "Bolo");
-  await say(page, "Chhotu ke papa ka hisaab");
-  await expect(page.getByText("Gupta ji owes ₹1,740.")).toBeVisible();
-  await openTab(page, "Shabd");
-  await page.getByLabel("Remove Chhotu ke papa").click();
-  await expect(page.getByText("Chhotu ke papa", { exact: false }).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText("Shop words")).toHaveCount(0);
+  await expect(page.getByPlaceholder("Example: Pinku's mummy")).toHaveCount(0);
 });
 
 test("HTML in a customer name is shown as text, not run", async ({ page }) => {
@@ -182,7 +172,7 @@ test("HTML in a customer name is shown as text, not run", async ({ page }) => {
     void d.dismiss();
   });
   const name = "<img src=x onerror=alert(1)>";
-  await page.request.post(`${API}/transactions`, { data: { customer_name: name, customer_phone: "9876512345", type: "udhaar", amount: 10 } });
+  await page.request.post(`${API}/transactions`, { data: { customer_name: name, customer_phone: "9876512345", type: "udhaar", amount: 10, phone_token: await phonePass(page.request, "9876512345") } });
   await openTab(page, "Udhaar");
   await expect(page.getByText(name)).toBeVisible();
   expect(await page.locator("main img").count()).toBe(0);
@@ -198,6 +188,15 @@ test("clear banner when the backend is unreachable, and recovery", async ({ page
   await expect(page.getByText("The backend is not running")).toHaveCount(0);
   await openTab(page, "dashboard");
   await expect(page.getByRole("heading", { name: "Hello, Tester" })).toBeVisible();
+});
+
+test("the app name is written in the chosen language's script", async ({ page }) => {
+  const banner = page.getByRole("banner");
+  for (const [lang, name] of [["hi", "कणक्कु पिल्लै"], ["ta", "கணக்குப் பிள்ளை"], ["en", "Kanakku Pillai"]]) {
+    await banner.getByRole("combobox").selectOption(lang);
+    await expect(banner.getByRole("heading", { name })).toBeVisible();
+    await expect(page).toHaveTitle(name);
+  }
 });
 
 for (const lang of ["en", "hi", "ta"]) {

@@ -5,10 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session, select
 
-from ..auth import current_user, record
+from .. import otp
+from ..auth import admin_user, current_user, record
 from ..db import get_session
 from ..i18n import get_lang, tr
-from ..models import Customer, Sale, Transaction, User
+from ..models import Customer, CustomerEdit, Sale, Transaction, User
 from ..parser.numbers import MULTIPLIERS, UNITS, is_number
 from ..parser.rule_parser import KEYWORDS
 from ..parser.text import normalize
@@ -20,6 +21,7 @@ class TransactionIn(BaseModel):
     customer_id: Optional[int] = None
     customer_name: Optional[str] = Field(default=None, max_length=60)  # opens a new khata for udhaar
     customer_phone: str = Field(default="", max_length=25)
+    phone_token: str = Field(default="", max_length=64)  # from /otp/verify, when a number is saved for the first time
     type: Literal["udhaar", "payment"]
     amount: float = Field(ge=1, le=1_000_000, allow_inf_nan=False)
     mode: Literal["cash", "upi", "discount"] = "cash"  # a discount lowers what is owed; no money comes in
@@ -54,6 +56,7 @@ def list_customers(session: Session = Depends(get_session)):
 class CustomerIn(BaseModel):
     name: str = Field(max_length=60)
     phone: str = Field(default="", max_length=25)
+    phone_token: str = Field(default="", max_length=64)  # from /otp/verify for this number
 
 
 def clean_phone(raw: str) -> Optional[str]:
@@ -76,7 +79,7 @@ def check_phone_free(session: Session, phone: str, lang: str, own: Optional[int]
         raise HTTPException(409, tr(lang, "phone_taken", name=other.name))
 
 
-def khata_phone(session: Session, customer: Customer, raw: str, lang: str) -> None:
+def khata_phone(session: Session, customer: Customer, raw: str, lang: str, token: str = "") -> None:
     """Credit is only given to someone with a mobile number; save it if this is the first time."""
     if customer.phone:
         return
@@ -86,24 +89,36 @@ def khata_phone(session: Session, customer: Customer, raw: str, lang: str) -> No
     if not phone:
         raise HTTPException(400, tr(lang, "phone_needed"))
     check_phone_free(session, phone, lang, customer.id)
+    otp.require(session, phone, token, lang)
     customer.phone = phone
     session.add(customer)
 
 
-@router.post("/customers", status_code=201)
-def create_customer(body: CustomerIn, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
-    name = " ".join(body.name.split())
+def checked_name(raw: str, lang: str) -> str:
+    name = " ".join(raw.split())
     key = normalize(name)
     # A name made only of command words or numbers could never be recognised in speech.
     reserved = KEYWORDS | set(UNITS) | set(MULTIPLIERS)
     if not key or all(word in reserved or is_number(word) for word in key.split()):
         raise HTTPException(400, tr(lang, "bad_name"))
-    phone = clean_phone(body.phone)
+    return name
+
+
+def checked_phone(raw: str, lang: str) -> str:
+    phone = clean_phone(raw)
     if phone is None:
         raise HTTPException(400, tr(lang, "bad_phone"))
     if not phone:
         raise HTTPException(400, tr(lang, "phone_needed"))
+    return phone
+
+
+@router.post("/customers", status_code=201)
+def create_customer(body: CustomerIn, session: Session = Depends(get_session), lang: str = Depends(get_lang)):
+    name = checked_name(body.name, lang)
+    phone = checked_phone(body.phone, lang)
     check_phone_free(session, phone, lang)  # two people may share a name, never a number
+    otp.require(session, phone, body.phone_token, lang)
     customer = Customer(name=name, phone=phone)
     session.add(customer)
     record(session, "customer_added", customer=name)
@@ -157,8 +172,48 @@ def create_transaction(body: TransactionIn, session: Session = Depends(get_sessi
             session.add(customer)
             session.flush()
     if body.type == "udhaar":
-        khata_phone(session, customer, body.customer_phone, lang)
+        khata_phone(session, customer, body.customer_phone, lang, body.phone_token)
     if body.mode == "discount" and body.amount > balance_of(session, customer.id) + 0.001:
         raise HTTPException(400, tr(lang, "discount_too_big", name=customer.name, amount=f"₹{max(balance_of(session, customer.id), 0):g}"))
     txn = add_transaction(session, customer, body.type, body.amount, body.mode, body.note)
     return {"transaction": txn.model_dump(mode="json"), "customer": customer_out(session, customer)}
+
+
+class CustomerChange(BaseModel):
+    name: str = Field(max_length=60)
+    phone: str = Field(max_length=25)
+    phone_token: str = Field(default="", max_length=64)  # from /otp/verify for the number that will be on file
+
+
+@router.patch("/customers/{customer_id}")
+def edit_customer(customer_id: int, body: CustomerChange, session: Session = Depends(get_session),
+                  lang: str = Depends(get_lang), user: User = Depends(admin_user)):
+    """A new name or number, checked with a code sent to the number that will be on file.
+
+    The old details are kept in customer_edits, which can only grow, and the record can only change to match it."""
+    customer = session.get(Customer, customer_id)
+    if not customer:
+        raise HTTPException(404, tr(lang, "customer_not_found"))
+    name, phone = checked_name(body.name, lang), checked_phone(body.phone, lang)
+    if name == customer.name and phone == customer.phone:
+        raise HTTPException(400, tr(lang, "nothing_changed"))
+    check_phone_free(session, phone, lang, customer.id)
+    otp.require(session, phone, body.phone_token, lang)
+    session.add(CustomerEdit(customer_id=customer.id, old_name=customer.name, old_phone=customer.phone, name=name,
+                             phone=phone, user_name=user.name))
+    session.flush()  # the edit must be on file before the record may change to match it
+    record(session, "customer_edited", customer=name, before=customer.name)
+    customer.name, customer.phone = name, phone
+    session.add(customer)
+    session.commit()
+    return customer_out(session, customer)
+
+
+@router.get("/customers/{customer_id}/edits")
+def customer_edits(customer_id: int, session: Session = Depends(get_session)):
+    """Earlier names and numbers, newest first. Only the last 4 digits of old numbers are shown."""
+    edits = session.exec(select(CustomerEdit).where(CustomerEdit.customer_id == customer_id)
+                         .order_by(CustomerEdit.id.desc())).all()
+    hide = lambda phone: f"••{phone[-4:]}" if phone else ""  # noqa: E731
+    return [{"when": e.created_at.isoformat(timespec="minutes"), "by": e.user_name, "old_name": e.old_name,
+             "name": e.name, "old_phone": hide(e.old_phone), "phone": hide(e.phone)} for e in edits]

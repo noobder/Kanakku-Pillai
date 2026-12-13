@@ -79,15 +79,6 @@ class Order(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
 
 
-class ShopWord(SQLModel, table=True):
-    __tablename__ = "shop_words"
-
-    id: Optional[int] = Field(default=None, primary_key=True)
-    word: str
-    target_type: str  # "customer" | "item"
-    target_id: int
-
-
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
@@ -173,6 +164,22 @@ class ShopSetting(SQLModel, table=True):
     value: str = ""
 
 
+class NameScript(SQLModel, table=True):
+    """A customer's or product's name written in each language's script, for showing it in that language.
+
+    The stored record keeps one name; these are only how it is shown (Ramesh Kumar, रमेश कुमार, ரமேஷ் குமார்).
+    """
+
+    __tablename__ = "name_scripts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)  # "customer" | "item"
+    name: str = Field(index=True)  # the name as stored
+    en: str = ""
+    hi: str = ""
+    ta: str = ""
+
+
 class Pin(SQLModel, table=True):
     """Something pinned on the planning board: a chart, a worker's note, a headline or a written card."""
 
@@ -187,3 +194,58 @@ class Pin(SQLModel, table=True):
     color: str = "yellow"
     user_name: str = ""
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class CustomerEdit(SQLModel, table=True):
+    """A change to a customer's name or mobile number, made after the new number was checked with a code.
+
+    Append-only, like the ledger: the customer record may only change to match its latest edit, so every old name
+    and number stays on file.
+    """
+
+    __tablename__ = "customer_edits"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    customer_id: int = Field(foreign_key="customers.id", index=True)
+    old_name: str
+    old_phone: str
+    name: str
+    phone: str
+    user_name: str = ""
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class PhoneCheck(SQLModel, table=True):
+    """A one-time code sent to a mobile number, and the pass given once the right code is typed back."""
+
+    __tablename__ = "phone_checks"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    phone: str = Field(index=True)
+    code_hash: str
+    expires_at: NaiveDatetime
+    tries: int = 0
+    token_hash: str = Field(default="", index=True)  # set once the code was right
+    token_expires_at: Optional[NaiveDatetime] = None
+    used: bool = False
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class SupplierEntry(SQLModel, table=True):
+    """The shop's account with a vendor: goods bought (what the shop owes) and payments made. Append-only.
+
+    What the shop owes a vendor is never stored: it is the sum of bills minus the sum of payments.
+    """
+
+    __tablename__ = "supplier_entries"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    distributor_id: int = Field(foreign_key="distributors.id", index=True)
+    type: str  # "bill" (goods bought) | "payment" (money paid to the vendor)
+    amount: float
+    mode: Optional[str] = None  # payments: "cash" | "upi" | "bank"
+    lines: list = Field(default_factory=list, sa_column=Column(JSON))  # bills: [{item_id, name, qty, unit, rate}]
+    note: str = ""
+    purchase_id: Optional[int] = None  # the restock order it came from, if any
+    user_name: str = ""
+    created_at: NaiveDatetime = Field(default_factory=datetime.now, index=True)

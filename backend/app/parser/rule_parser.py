@@ -5,7 +5,7 @@ import re
 from . import tamil
 from .base import Intent, OrderLine, Parser, ShopContext
 from .phrases import phrase_intent
-from .matching import HONORIFICS, apply_shop_words, customer_keys, find_entities, item_keys
+from .matching import HONORIFICS, customer_keys, find_entities, item_keys
 from .numbers import MULTIPLIERS, UNITS, is_number, replace_number_words
 from .text import normalize
 
@@ -97,7 +97,6 @@ class RuleParser(Parser):
         if collapsed in CANCEL_PHRASES:
             return Intent(type="cancel", confidence=1.0)
 
-        clean = apply_shop_words(clean, context)
         tokens = replace_number_words(clean.split())
         words = set(tokens)
 

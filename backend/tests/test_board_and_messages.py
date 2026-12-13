@@ -30,7 +30,8 @@ def ramesh(client):
 def test_owner_details_are_saved_and_go_into_every_message(client, monkeypatch):
     monkeypatch.delenv("WHATSAPP_TOKEN", raising=False)
     saved = client.put("/shop", json={"shop_name": "Lakshmi Stores", "owner_name": "Akash", "owner_phone": "98765 43210"}).json()
-    assert saved == {"shop_name": "Lakshmi Stores", "owner_name": "Akash", "owner_phone": "919876543210", "whatsapp_auto": False}
+    assert saved == {"shop_name": "Lakshmi Stores", "owner_name": "Akash", "owner_phone": "919876543210", "bot_name": "", "auto_bill": True,
+                     "whatsapp_auto": False}
     assert client.put("/shop", json={"owner_phone": "12ab"}).status_code == 400
 
     sent = client.post(f"/customers/{ramesh(client)['id']}/message", json={"kind": "balance"}).json()
@@ -112,7 +113,7 @@ def test_new_voice_actions_are_understood(context):
 
 
 def test_the_ai_is_told_to_keep_personal_details_off_the_air():
-    rules = setup_message(ShopContext([], [], []), "en-IN")["setup"]["systemInstruction"]["parts"][0]["text"]
+    rules = setup_message(ShopContext([], []), "en-IN")["setup"]["systemInstruction"]["parts"][0]["text"]
     assert "never say a phone number" in rules and "send_message" in rules and "board" in rules
 
 

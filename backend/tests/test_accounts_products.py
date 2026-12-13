@@ -34,7 +34,7 @@ def auth(token):
     ("get", "/customers"), ("get", "/items"), ("get", "/orders"), ("get", "/summary/today"), ("get", "/dashboard"),
     ("get", "/export/customers.xlsx"), ("post", "/parse"), ("post", "/transactions"), ("post", "/sales"),
     ("post", "/upi/simulate"), ("post", "/items"), ("patch", "/items/1"), ("post", "/reset"), ("get", "/users"),
-    ("get", "/activity"), ("get", "/shop-words"), ("post", "/gemini/check"), ("get", "/items-template.xlsx"),
+    ("get", "/activity"), ("post", "/gemini/check"), ("get", "/items-template.xlsx"),
 ])
 def test_nothing_about_the_shop_is_open_without_signing_in(anonymous, method, path):
     response = getattr(anonymous, method)(path, **({"json": {}} if method != "get" else {}))
@@ -212,7 +212,7 @@ def test_a_new_shop_can_start_empty_or_with_samples(session, anonymous):
 
     unprotect(engine)
     with engine.begin() as connection:
-        for table in ("shop_words", "orders", "sales", "transactions", "items", "customers", "distributors"):
+        for table in ("orders", "sales", "transactions", "items", "customers", "distributors"):
             connection.execute(text(f"delete from {table}"))
     protect(engine)
     assert anonymous.get("/auth/status").json() == {"needs_setup": True, "shop_empty": True}

@@ -123,12 +123,6 @@ def test_only_our_pages_may_change_data(client, origin, status):
     assert client.post("/reset", headers={"Origin": origin}).status_code == status
 
 
-@pytest.mark.parametrize("word", ["do", "udhaar", "paanch sau", "ka", "haan"])
-def test_command_words_cannot_become_shop_words(client, word):
-    response = client.post("/shop-words", json={"word": word, "target_type": "item", "target_id": 1})
-    assert response.status_code == 400
-
-
 def test_simultaneous_upi_payments_never_overpay(client):
     with ThreadPoolExecutor(12) as pool:
         codes = list(pool.map(lambda _: client.post("/upi/simulate").status_code, range(150)))

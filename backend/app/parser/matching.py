@@ -114,9 +114,6 @@ def _match_name(name: str, keys: list[tuple[str, int]], strip_honorifics: bool) 
 
 
 def match_customer(name: str, context: ShopContext) -> CustomerRef | None:
-    for word in context.shop_words:
-        if word.target_type == "customer" and normalize(word.word) == normalize(name):
-            name = word.target_name
     ident = _match_name(name, customer_keys(context.customers), True)
     return next((c for c in context.customers if c.id == ident), None)
 
@@ -134,20 +131,5 @@ def namesakes(name: str, context: ShopContext) -> list[CustomerRef]:
 
 
 def match_item(name: str, context: ShopContext) -> ItemRef | None:
-    for word in context.shop_words:
-        if word.target_type == "item" and normalize(word.word) == normalize(name):
-            name = word.target_name
     ident = _match_name(name, item_keys(context.items), False)
     return next((i for i in context.items if i.id == ident), None)
-
-
-def apply_shop_words(text: str, context: ShopContext) -> str:
-    """Replace the owner's nicknames and local words with real names.
-
-    `text` must already be normalized. Longest phrases are replaced first.
-    """
-    for word in sorted(context.shop_words, key=lambda w: -len(normalize(w.word))):
-        pattern = normalize(word.word)
-        if pattern:
-            text = re.sub(rf"(?<!\S){re.escape(pattern)}(?!\S)", normalize(word.target_name), text)
-    return text

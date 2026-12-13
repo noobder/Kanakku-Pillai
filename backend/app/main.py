@@ -19,9 +19,9 @@ from .ledger import protect, unprotect
 from .i18n import get_lang, language_of, tr
 from .origins import app_origins
 from .parser import server_key
-from . import wake
+from . import otp, wake
 from .routers import wake as wake_router
-from .routers import board, shop, customers, items, orders, parse, shop_words, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
+from .routers import board, shop, customers, items, orders, parse, summary, upi, export, live, auth, chat, dashboard, notes, products, purchases
 from .seed import reset_data, seed_if_empty
 
 
@@ -80,11 +80,11 @@ app.add_middleware(
 )
 
 # Everything about the shop needs a signed-in, approved user.
-for module in (parse, customers, items, shop_words):
+for module in (parse, customers, items):
     app.include_router(module.router, dependencies=[Depends(current_user)])
 for module in (orders, export, summary, upi):  # money totals and the demo payment are the owner's
     app.include_router(module.router, dependencies=[Depends(admin_user)])
-for module in (auth, chat, dashboard, notes, products, purchases, live, board, shop, wake_router):  # these check access themselves
+for module in (auth, chat, dashboard, notes, products, purchases, live, board, shop, wake_router, otp):  # these check access themselves
     app.include_router(module.router)
 
 

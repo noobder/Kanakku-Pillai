@@ -1,6 +1,7 @@
 
 // Hands-free only: Chrome's recogniser waits for the wake word "Kanakku". Everything said after it goes to Gemini.
 import { languageInfo, type Lang } from "./i18n";
+import { callWord } from "./names";
 
 // SpeechRecognition is not in TypeScript's DOM types.
 interface Recognition {
@@ -52,7 +53,26 @@ const STOP = new Set([
   "बस", "रुको", "बंद करो", "நன்றி", "நிறுத்து", "போதும்",
 ]);
 
-export const isWakeWord = (text: string) => WAKE.test(text);
+// Spellings that sound the same, so "Laxmi" heard for "Lakshmi" still wakes it.
+const sound = (word: string) => word.toLowerCase().replace(/ksh|ks/g, "x").replace(/sh/g, "s").replace(/aa/g, "a")
+  .replace(/ee/g, "i").replace(/oo/g, "u").replace(/w/g, "v").replace(/([tdbp])h/g, "$1").replace(/y/g, "i");
+
+const GREETING = new Set(["hey", "hi", "hello", "ok", "okay", "oh"]);
+
+/** The opening word, and the next one if the first was a greeting ("Hey Lakshmi"). */
+const opening = (text: string) => {
+  const words = text.trim().toLowerCase().split(/[\s,.!?।]+/).filter(Boolean);
+  return GREETING.has(words[0] ?? "") ? words.slice(0, 2) : words.slice(0, 1);
+};
+
+/** Without a name: "Kanakku" or "Hello shop". Once the owner has named the assistant, only that name at the start
+ * of a sentence (or the full "Kanakku Pillai"): "kanakku" alone is an everyday word in a shop. */
+export const isWakeWord = (text: string) => {
+  const word = callWord();
+  if (!word) return WAKE.test(text);
+  if (/\b[ck][aou]n+[aeiou]?[ck]+h?(u|oo|o)?\s+p[ie]l+a?i\b/i.test(text)) return true;
+  return opening(text).some((w) => sound(w) === sound(word));
+};
 
 /** True only when the whole sentence is a goodbye, so "stop selling sugar" is not one. */
 export const isStopWord = (text: string) =>
@@ -63,12 +83,29 @@ export function listenForWake(lang: Lang, onWake: () => void, onBlocked: (reason
   let stopped = !Recognizer;
   let current: InstanceType<NonNullable<typeof Recognizer>> | undefined;
   let timer = 0;
+  let alive = Date.now(); // the recogniser's last sign of life: a result, an error or an end
+  let watchdog = 0;
 
   function stop() {
     stopped = true;
     window.clearTimeout(timer);
+    window.clearInterval(watchdog);
     current?.abort();
   }
+
+  // Chrome sometimes stops listening without telling (no result, no end event) after some minutes. If it has been
+  // silent for a minute, start a fresh recogniser.
+  watchdog = window.setInterval(() => {
+    if (stopped || document.hidden || Date.now() - alive < 60_000) return;
+    alive = Date.now();
+    const old = current;
+    current = undefined;
+    if (old) {
+      old.onend = null;
+      old.abort();
+    }
+    again(100);
+  }, 10_000);
 
   // The browser ends recognition after a while, so keep starting it again.
   function again(delay: number) {
@@ -87,16 +124,20 @@ export function listenForWake(lang: Lang, onWake: () => void, onBlocked: (reason
     rec.interimResults = true;
     rec.maxAlternatives = 5; // an unusual word is often only the second or third guess
     if (onDevice) rec.processLocally = true;
+    alive = Date.now();
     rec.onresult = (event) => {
+      alive = Date.now();
       if (stopped) return;
       const results = Array.from(event.results);
       const latest = results[results.length - 1];
       if (latest) onHeard(latest[0].transcript);
-      if (!results.some((r) => Array.from(r).some((guess) => isWakeWord(guess.transcript)))) return;
+      // Only the recogniser's best two guesses: the fifth guess for any sentence is often something like the word.
+      if (!results.some((r) => Array.from(r).slice(0, 2).some((guess) => isWakeWord(guess.transcript)))) return;
       stop();
       onWake();
     };
     rec.onerror = (event) => {
+      alive = Date.now();
       if (["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error)) {
         stop();
         onBlocked(event.error);
@@ -112,7 +153,10 @@ export function listenForWake(lang: Lang, onWake: () => void, onBlocked: (reason
         delay = 5000;
       }
     };
-    rec.onend = () => again(delay);
+    rec.onend = () => {
+      alive = Date.now();
+      again(delay);
+    };
     try {
       rec.start();
     } catch {

@@ -1,15 +1,14 @@
 // The board: one big screen that shows whatever the owner asks to see, and a tray of pinned charts below it.
-// The screen agent (backend) decides what to show; this page only draws it, cross-fading from one view to the next.
-import { MonitorPlay, Pin as PinIcon, StickyNote, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+// The data analyst agent (backend) works out any question asked here or by voice: its own query over the books, the
+// chart that fits and a short answer. This page only draws it, cross-fading from one view to the next.
+import { LoaderCircle, Mic, MonitorPlay, Pin as PinIcon, SendHorizontal, Sparkles, StickyNote, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import ViewDisplay, { useViewText } from "../components/ViewDisplay";
 import { ErrorNote } from "../components/ui";
 import { api, MONTH_VIEWS, type Pin, type View, type ViewName } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useData } from "../lib/useData";
 
-// Quick buttons, for when nobody is talking.
-const QUICK: ViewName[] = ["sales_by_month", "sales_by_day", "income_expense", "customers", "credit_by_month", "workers"]; // Products has its own page
 // Charts pinned before the board became one screen open as the view that shows the same thing.
 const CHART_VIEW: Record<string, ViewName> = {
   sales_trend: "sales_by_day", payment_split: "sales_by_month", top_products: "products", slow_products: "products",
@@ -20,8 +19,8 @@ const FADE_MS = 450;
 const same = (pin: Pin, view: View) => pin.kind === "view" && pin.ref === view.view
   && JSON.stringify(pin.body.params ?? {}) === JSON.stringify(view.params ?? {});
 
-export default function BoardPage({ version, display, onDisplay }: {
-  version: number; display?: View; onDisplay: (view?: View) => void;
+export default function BoardPage({ version, display, onDisplay, onTalk }: {
+  version: number; display?: View; onDisplay: (view?: View) => void; onTalk?: () => void;
 }) {
   const { t } = useI18n();
   const views = useViewText();
@@ -29,7 +28,32 @@ export default function BoardPage({ version, display, onDisplay }: {
   const [reload, setReload] = useState(0);
   const pins = useData(api.pins, [version, reload]);
   const [problem, setProblem] = useState<string>();
-  const [asking, setAsking] = useState<string>();
+  const [, setAsking] = useState<string>();
+  const [question, setQuestion] = useState("");
+  const [thinking, setThinking] = useState(false);
+
+  /** Any question about the figures, typed: the analyst answers it on the screen. */
+  async function ask(event: FormEvent) {
+    event.preventDefault();
+    const words = question.trim();
+    if (!words || thinking) return;
+    setProblem(undefined);
+    setThinking(true);
+    try {
+      // What is on the screen now goes too, so "make it a pie" or "only the top 5" changes it.
+      const now = display?.view === "analysis" && display.params.sql
+        ? { question: display.params.question ?? "", sql: display.params.sql, show: display.params.show ?? "" } : undefined;
+      const found = await api.screen({ question: words, previous: now });
+      if (found.view) {
+        onDisplay(found.view);
+        setQuestion("");
+      } else setProblem(found.problem && found.problem !== "failed" ? `${t.analyst.cannot} ${found.problem}` : t.analyst.cannot);
+    } catch (reason) {
+      setProblem((reason as Error).message);
+    } finally {
+      setThinking(false);
+    }
+  }
 
   // One view on the screen; the one before it fades out on top while the new one comes in.
   const [leaving, setLeaving] = useState<{ view: View; key: number }>();
@@ -76,7 +100,7 @@ export default function BoardPage({ version, display, onDisplay }: {
   const all = pins.data ?? [];
   const pinned = Boolean(display && all.some((p) => same(p, display)));
   const pinTitle = (pin: Pin) => pin.kind === "view"
-    ? (pin.ref === "custom" ? pin.body.subject ?? v.title.custom
+    ? (pin.ref === "custom" || pin.ref === "analysis" ? pin.body.subject ?? v.title.custom
       : `${v.title[pin.ref] ?? pin.ref}${pin.body.subject ? `: ${MONTH_VIEWS.includes(pin.ref) ? views.dateText(pin.body.subject) : pin.body.subject}` : ""}`)
     : pin.kind === "chart" ? t.board.charts[pin.ref] ?? pin.ref : pin.body.text ?? "";
 
@@ -86,15 +110,24 @@ export default function BoardPage({ version, display, onDisplay }: {
         <h2 className="flex items-center gap-2 text-2xl font-extrabold leading-tight">
           <MonitorPlay className="size-6 text-brand-dark" aria-hidden /> {t.board.title}
         </h2>
-        <div role="group" aria-label={v.screen} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin] lg:flex-wrap lg:justify-end lg:overflow-visible lg:pb-0">
-          {QUICK.map((name) => (
-            <button key={name} type="button" onClick={() => void show(name)} aria-pressed={display?.view === name}
-              className={`min-h-9 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-semibold transition active:scale-95 ${display?.view === name ? "border-brand bg-brand text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand"} ${asking === name ? "animate-pulse" : ""}`}>
-              {v.title[name]}
+        <form onSubmit={ask} role="search" aria-label={t.analyst.title} className="flex min-w-0 flex-1 items-center gap-2 lg:min-w-[28rem]">
+          <label className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand">
+            <Sparkles className="size-5 shrink-0 text-brand-dark" aria-hidden />
+            <span className="sr-only">{t.analyst.title}</span>
+            <input data-testid="ask-analyst" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={400} placeholder={t.analyst.placeholder}
+              className="min-w-0 flex-1 bg-transparent text-base text-slate-900 outline-none placeholder:text-slate-500" />
+          </label>
+          {onTalk && (
+            <button type="button" onClick={onTalk} className="flex size-12 shrink-0 items-center justify-center rounded-2xl border-2 border-brand bg-white text-brand-dark">
+              <Mic className="size-5" /><span className="sr-only">{t.analyst.speak}</span>
             </button>
-          ))}
-        </div>
+          )}
+          <button type="submit" disabled={!question.trim() || thinking} className="flex min-h-12 shrink-0 items-center gap-2 rounded-2xl bg-brand px-4 font-bold text-white disabled:opacity-50">
+            {thinking ? <LoaderCircle className="size-5 animate-spin" /> : <SendHorizontal className="size-5" />} <span className="hidden sm:inline">{t.analyst.ask}</span>
+          </button>
+        </form>
       </div>
+      {thinking && <p role="status" className="flex items-center gap-2 text-sm font-semibold text-slate-600"><LoaderCircle className="size-4 animate-spin" /> {t.analyst.thinking}</p>}
       <ErrorNote message={problem ?? pins.error} />
 
       <div className="relative min-h-[34rem] lg:min-h-0 lg:flex-1">

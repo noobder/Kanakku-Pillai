@@ -25,7 +25,7 @@ def test_a_new_account_needs_a_number(client):
 
 
 def test_namesakes_are_asked_about_and_digits_pick_one():
-    context = ShopContext([CustomerRef(1, "Akash", "919000000001"), CustomerRef(2, "Akash", "919000000002")], [], [])
+    context = ShopContext([CustomerRef(1, "Akash", "919000000001"), CustomerRef(2, "Akash", "919000000002")], [])
     unsure = parse_command("Akash ka 100 udhaar likho", context)
     assert (unsure.customer_id, unsure.candidates) == (None, [1, 2])
     from app.parser import resolve

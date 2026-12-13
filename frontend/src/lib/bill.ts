@@ -1,6 +1,6 @@
 // The list a customer is buying from. It lives on the screen until it is paid or put on their account.
 import { api, type Intent, type Item } from "./api";
-import { stockUnits, unitName, type Plan } from "./commands";
+import { sendBill, stockUnits, unitName, type Plan } from "./commands";
 import { inr, num } from "./format";
 import type { Strings } from "./i18n";
 
@@ -84,7 +84,9 @@ export async function planBill(intent: Intent, bill: BillLine[], t: Strings): Pr
         kind: "confirm", text: text(inr), speech: text(spoken), askMode: true, payMode: intent.mode ?? "cash", tapOnly: true, clearsBill: true,
         run: async (mode) => {
           await api.addBill({ lines, mode });
-          return { text: t.bill.paid, speech: t.bill.paid };
+          // A known customer paying for their bill gets it on WhatsApp too.
+          const sent = intent.customer_id ? await sendBill(t, intent.customer_id, lines, mode) : { text: "" };
+          return { text: `${t.bill.paid} ${sent.text}`.trim(), speech: t.bill.paid, link: sent.link };
         },
       },
     };
@@ -98,12 +100,13 @@ export async function planBill(intent: Intent, bill: BillLine[], t: Strings): Pr
   return {
     bill,
     plan: {
-      kind: "confirm", clearsBill: true, text: text(inr), speech: text(spoken), askMode: false, needPhone: !known?.phone, phone: intent.phone ?? "",
+      kind: "confirm", clearsBill: true, text: text(inr), speech: text(spoken), askMode: false, needPhone: !known?.phone, checkPhone: !known?.phone, phone: intent.phone ?? "",
       editName: known ? undefined : name,
       run: async (_mode, phone, edited) => {
         const saved = await api.addBill({ lines, mode: "credit", customer_phone: phone, ...(known ? { customer_id: known.id } : { customer_name: edited || name }) });
         const now = (await api.customers()).find((c) => c.id === saved.customer_id)!;
-        return { text: `${t.bill.paid} ${t.doneBalance(now.name, inr(now.balance))}`, speech: t.doneBalance(now.name, spoken(now.balance)) };
+        const sent = await sendBill(t, now.id, lines, "credit");
+        return { text: `${t.bill.paid} ${t.doneBalance(now.name, inr(now.balance))} ${sent.text}`.trim(), speech: t.doneBalance(now.name, spoken(now.balance)), link: sent.link };
       },
     },
   };

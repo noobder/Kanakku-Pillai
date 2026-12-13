@@ -16,7 +16,10 @@ IntentType = Literal[
     "place_order",
     "daily_summary",
     "add_customer",
+    "edit_customer",
     "add_supplier",
+    "supplier_bill",
+    "pay_supplier",
     "leave_note",
     "open_page",
     "add_product",
@@ -110,17 +113,13 @@ class ItemRef:
 
 
 @dataclass
-class WordRef:
-    word: str
-    target_type: str  # "customer" | "item"
-    target_name: str
-
-
-@dataclass
 class ShopContext:
     customers: list[CustomerRef]
     items: list[ItemRef]
-    shop_words: list[WordRef]
+    bot_name: str = "Kanakku Pillai"  # what the owner calls the assistant
+    shop_name: str = ""  # from Settings; empty until the owner fills it in
+    owner_name: str = ""
+    suppliers: list[str] = field(default_factory=list)  # vendors the shop buys from
 
 
 class Parser(ABC):

@@ -136,11 +136,13 @@ def pin_out(pin: Pin) -> dict:
 
 @router.get("/views/{name}")
 def get_view(name: str, customer: str = "", item: str = "", worker: str = "", month: str = "", from_date: str = "",
-             to_date: str = "", spec: str = "", session: Session = Depends(get_session), _: User = Depends(admin_user)):
+             to_date: str = "", spec: str = "", sql: str = "", show: str = "", question: str = "", title: str = "",
+             session: Session = Depends(get_session), _: User = Depends(admin_user)):
     try:
         return build_view(session, name, {"customer": customer[:60], "item": item[:60], "worker": worker[:60],
                                           "month": month[:7], "from_date": from_date[:10], "to_date": to_date[:10],
-                                          "spec": spec[:1500]})
+                                          "spec": spec[:1500], "sql": sql[:3000], "show": show[:1500],
+                                          "question": question[:400], "title": title[:80]})
     except ViewError as problem:
         raise HTTPException(404 if problem.reason.startswith("no_") else 400, problem.reason)
 
@@ -154,15 +156,35 @@ class ScreenAsk(BaseModel):
     month: Optional[str] = Field(default=None, max_length=7)
     from_date: Optional[str] = Field(default=None, max_length=10)
     to_date: Optional[str] = Field(default=None, max_length=10)
+    # What the screen shows now, so "make it a pie" or "only the top 5" changes it instead of starting again.
+    previous: Optional[dict[str, str]] = None
+
+
+def ask(session: Session, question: str, hint: dict, key: Optional[str], lang: str,
+        previous: Optional[dict] = None) -> dict:
+    """The data analyst answers any question with its own query and chart; without a model, or if it cannot,
+    the screen agent's ready views are used."""
+    from ..agent import analyst, screen
+
+    if question.strip() and analyst.available(key):
+        found = analyst.run(session, question, key, lang, previous)
+        if found["view"]:
+            return {"action": "analysis", **found}
+        if found["problem"] not in ("failed", "no_model"):  # not about the shop's records: say why
+            return {"action": "none", "view": None, "say": "", "problem": found["problem"]}
+    return screen.run(session, question, hint, key)
 
 
 @router.post("/screen")
 def ask_screen(body: ScreenAsk, session: Session = Depends(get_session), _: User = Depends(admin_user),
-               x_gemini_key: Optional[str] = Header(default=None)):
-    """What to show for the owner's words, decided by the screen agent (LangGraph) and built from the books."""
-    from ..agent import screen
+               x_gemini_key: Optional[str] = Header(default=None), lang: str = Depends(get_lang)):
+    """What to show for the owner's words: the data analyst's answer, or a ready view."""
+    hint = body.model_dump(exclude={"question", "previous"}, exclude_none=True)
+    if hint.get("view"):  # a typed command already chose a ready view
+        from ..agent import screen
 
-    return screen.run(session, body.question, body.model_dump(exclude={"question"}, exclude_none=True), x_gemini_key)
+        return screen.run(session, body.question, hint, x_gemini_key)
+    return ask(session, body.question, hint, x_gemini_key, lang, body.previous)
 
 
 class PinIn(BaseModel):
@@ -192,8 +214,10 @@ def add_pin(body: PinIn, session: Session = Depends(get_session), user: User = D
     if body.kind == "view":
         if body.ref not in ALL_VIEWS:
             raise HTTPException(400, "Unknown view")
-        body.params = {k: str(v)[:1500 if k == "spec" else 60] for k, v in body.params.items()
-                       if k in ("customer", "item", "worker", "month", "from_date", "to_date", "spec") and v}
+        sizes = {"spec": 1500, "sql": 3000, "show": 1500, "question": 400, "title": 80}
+        body.params = {k: str(v)[:sizes.get(k, 60)] for k, v in body.params.items()
+                       if k in ("customer", "item", "worker", "month", "from_date", "to_date", "spec", "sql", "show",
+                                "question", "title") and v}
     if body.kind in ("chart", "note", "view"):
         same = next((p for p in pins if p.kind == body.kind and p.ref == body.ref
                      and (body.kind != "view" or p.body.get("params") == body.params)), None)

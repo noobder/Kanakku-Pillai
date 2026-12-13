@@ -28,7 +28,6 @@ def test_the_master_approves_someone_as_employee(client):
     ("get", "/dashboard", None), ("get", "/export/customers.xlsx", None), ("get", "/orders", None),
     ("get", "/suppliers", None), ("get", "/purchases", None), ("get", "/users", None),
     ("patch", "/items/1", {"active": False}), ("patch", "/items/1", {"price": 1}),
-    ("post", "/shop-words", {"word": "x", "target_type": "item", "target_id": 1}),
     ("post", "/notes/1/done", {}),
 ])
 def test_the_owners_side_is_closed_to_employees(client, employee, method, path, body):

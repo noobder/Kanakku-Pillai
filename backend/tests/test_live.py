@@ -130,10 +130,10 @@ def test_setup_audio_and_transcripts(client, gemini):
         assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
         assert setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Puck"
         instructions = setup["systemInstruction"]["parts"][0]["text"]
-        assert "Tamil" in instructions and "Ramesh Kumar" in instructions and "Pinku ki mummy" in instructions
+        assert "Tamil" in instructions and "Ramesh Kumar" in instructions
         assert "919888800001" not in instructions and "2480" not in instructions  # no phones or balances up front
         names = [f["name"] for f in setup["tools"][0]["functionDeclarations"]]
-        assert names == ["shop_action", "confirm_action", "cancel_action", "report", "get_news", "recall", "show_on_screen", "app_help", "get_shop_data"]
+        assert names == ["shop_action", "correct_card", "confirm_action", "cancel_action", "report", "get_news", "recall", "show_on_screen", "app_help", "get_shop_data"]
 
         socket.send_bytes(b"\x01\x00" * 800)
         audio = fake.got("realtimeInput")["audio"]
@@ -302,7 +302,7 @@ def test_screens_are_known_by_the_names_people_use():
 
     assert [page_id(n) for n in ("products", "Orders page", "credit", "accounts", "settings", "dashboard", "garden")] == \
         ["stock", "order", "udhaar", "hisaab", "shabd", "dashboard", None]
-    assert to_intent({"type": "open_page", "page": "products"}, ShopContext([], [], [])).page == "stock"
+    assert to_intent({"type": "open_page", "page": "products"}, ShopContext([], [])).page == "stock"
 
 
 def test_spoken_numbers_are_written_as_digits():

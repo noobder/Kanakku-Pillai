@@ -27,6 +27,8 @@ def create_tables() -> None:
 ADDED_COLUMNS = [("items", "active", "BOOLEAN NOT NULL DEFAULT 1"),
                  ("items", "reorder_level", "FLOAT NOT NULL DEFAULT 0"),
                  ("distributors", "upi_id", "VARCHAR NOT NULL DEFAULT ''")]
+# Tables of features that were removed: "shop words" (nicknames taught in Settings).
+REMOVED_TABLES = ["shop_words"]
 
 
 def migrate() -> None:
@@ -35,6 +37,8 @@ def migrate() -> None:
             existing = {row[1] for row in connection.execute(text(f"PRAGMA table_info({table})"))}
             if column not in existing:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+        for table in REMOVED_TABLES:
+            connection.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
 
 def get_session():

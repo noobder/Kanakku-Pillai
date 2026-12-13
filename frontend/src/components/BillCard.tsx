@@ -3,6 +3,7 @@ import { billTotal, type BillLine } from "../lib/bill";
 import { unitName } from "../lib/commands";
 import { inr, num } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { localName } from "../lib/names";
 
 interface Props {
   bill: BillLine[];
@@ -19,7 +20,7 @@ export default function BillCard({ bill, onRemove, onAction }: Props) {
       <ul className="divide-y divide-slate-100">
         {bill.map((line) => (
           <li key={line.item_id} className="rise flex items-center gap-3">
-            <span className="min-w-0 flex-1 font-semibold">{line.name}<span className="ml-2 text-sm font-normal text-slate-600">{num(line.qty)} {unitName(t, line.unit)} × {inr(line.price)}</span></span>
+            <span className="min-w-0 flex-1 font-semibold">{localName(line.name)}<span className="ml-2 text-sm font-normal text-slate-600">{num(line.qty)} {unitName(t, line.unit)} × {inr(line.price)}</span></span>
             <b>{inr(line.qty * line.price)}</b>
             <button type="button" onClick={() => onRemove(line)} aria-label={`${b.remove}: ${line.name}`} className="flex size-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100">
               <Trash2 className="size-5" />

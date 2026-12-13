@@ -21,7 +21,7 @@ def server_key() -> str:
 
 def resolve(intent: Intent, context: ShopContext) -> Intent:
     """Attach database ids and canonical names; convert grams to kg."""
-    if intent.customer and intent.type not in ("add_customer", "add_supplier"):
+    if intent.customer and intent.type not in ("add_customer", "add_supplier", "supplier_bill", "pay_supplier"):
         several = namesakes(intent.customer, context)
         digits = "".join(c for c in intent.phone or "" if c.isdigit())
         if several and len(digits) >= 3:
@@ -33,7 +33,8 @@ def resolve(intent: Intent, context: ShopContext) -> Intent:
             intent.candidates = [c.id for c in several]
         if several:
             intent.candidates = [c.id for c in several]
-    if intent.customer and not intent.customer_id and not intent.candidates and intent.type != "add_supplier":
+    if intent.customer and not intent.customer_id and not intent.candidates and intent.type not in (
+            "add_supplier", "supplier_bill", "pay_supplier"):  # vendors are not customers
         customer = match_customer(intent.customer, context)
         if customer:
             intent.customer, intent.customer_id = customer.name, customer.id

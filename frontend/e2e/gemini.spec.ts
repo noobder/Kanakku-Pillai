@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures";
+import { checkPhone, expect, test, type Page } from "./fixtures";
 import AxeBuilder from "@axe-core/playwright";
 
 // The Gemini key box and what the page sends. /gemini/check and /parse are faked: no key, no cost.
@@ -124,6 +124,7 @@ test("a spoken new customer is saved only after confirming", async ({ page }) =>
   expect(await count()).toBe(8);
   await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
   await page.getByLabel("Mobile number (needed)").fill("9876543210");
+  await checkPhone(page);
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText("Meena Kumari was added.")).toBeVisible();
   expect(await count()).toBe(9);

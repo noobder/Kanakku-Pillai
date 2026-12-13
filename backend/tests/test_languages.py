@@ -118,7 +118,3 @@ def test_errors_are_in_the_chosen_language(client, header, text):
     assert response.status_code == 400 and text in response.json()["detail"]
 
 
-@pytest.mark.parametrize("word", ["கடன்", "ஆமா", "add", "owe"])
-def test_command_words_in_any_language_are_reserved(client, word):
-    response = client.post("/shop-words", json={"word": word, "target_type": "item", "target_id": 1})
-    assert response.status_code == 400

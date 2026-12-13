@@ -6,8 +6,10 @@ Say or type a command such as "add 500 to Ramesh", "Ramesh paid 200 by UPI" or "
 Nothing is saved until the owner says yes or taps Confirm. Money received at the counter needs a tap on Confirm.
 
 ## Hands-free and the wake word
-Turn on Hands-free next to the assistant and say "Kanakku" to start talking; no teaching is needed. You can say
-the request in the same breath: "Kanakku, show monthly sales". Say "stop" or "thank you" to end. Press the space
+Turn on Hands-free next to the assistant and say "Kanakku" to start talking; no teaching is needed. Once the owner
+has given the assistant a name of its own (Settings), say that name instead ("Hema, show monthly sales"), or the full
+"Kanakku Pillai"; "kanakku" alone then no longer wakes it, as it is an everyday word ("accounts"). The name must
+open the sentence. You can say the request in the same breath: "Kanakku, show monthly sales". Say "stop" or "thank you" to end. Press the space
 bar or tap the assistant to talk without the wake word. Talking over the assistant stops it and it listens.
 
 ## Dashboard
@@ -28,28 +30,51 @@ corrections are for the owner. Products are never deleted, only hidden.
 ## Orders and suppliers
 Restock orders to suppliers: draft, ask for rates on WhatsApp, approve, confirm, pay by UPI or later, and mark
 goods received (stock goes up). Add a salesperson or supplier with their number and the products they supply,
-for example "add salesman Kumar 9876543210 for Maggi and Atta". A practice call can rehearse a rate negotiation.
+for example "add salesman Kumar 9876543210 for Maggi and Atta"; saying it again for a saved salesperson adds the new
+products to them. A practice call can rehearse a rate negotiation.
+
+## Salespeople's accounts (vendors)
+Each salesperson's card has an Account: goods bought, payments made, what the shop owes them, and the products bought
+from them with the last rate. Tap "Goods bought" to note a bill (products go up in stock) or "Pay" to note a payment.
+By voice: "bought 10 kg sugar from Raju for 400, pay later" or "paid Raju 500". A received restock order is owed
+until it is marked paid. Entries are never changed or removed.
 
 ## Accounts
 Today's totals, the 7-day chart, and when each product runs out. Excel download of the books.
 
 ## Board (the screen)
-One big screen that shows whatever the owner asks to see: monthly or daily sales, credit of a month, all
-customers, one customer's account, products, one product, workers and what each did, notes, restock orders, or a
-custom chart such as "sales by weekday" or "credit given per worker this month". It changes smoothly with each
-question. Say "pin this" to keep the current chart in the tray at the bottom; tap a pinned chart to show it again.
+One big screen that shows whatever the owner asks to see, by voice or typed in the box at the top. A data analyst
+agent works out any question from the books with its own query and picks the chart: "Maggi sold each week",
+"which customers pay slowest", "UPI against cash by hour", "what we owe each salesperson", monthly or daily sales,
+one customer's account, workers and what each did. It says the answer and shows the figures, the chart and the
+table; "How this was worked out" shows the query. It changes smoothly with each question. Say or type how it
+should look and it follows: "as a pie chart", "only the top 5", "only the chart", "just the table", "in green",
+"sideways bars", "sorted by name". A follow-up changes what is on the screen: after "customer balances", say
+"make it a pie of the top 5". Say "pin this" to keep the current chart in the tray at the bottom; tap a pinned chart to show it again.
 
 ## Notes
 Messages from workers to the owner. A worker says "tell the owner the milk man did not come". The owner marks
 them seen. Notes can be shown on the screen.
 
+## Customers' mobile numbers and editing a customer
+A new customer's number is checked with a 6 digit code sent to it: tap "Send code" (or ask the assistant), the
+customer reads out the code, and the owner types or says it. To change a customer's name or number, open their
+account on the Credit page and tap "Edit details", or "Add number" for a customer without one (owner and admins),
+or say "change Akash's number to 98765 43210". A new number is checked with a code first. The old name and number
+stay on file. Adding a customer who already has an account without a number adds the number to that account.
+The code is sent by SMS once Twilio Verify (or Twilio SMS, Fast2SMS, or a WhatsApp template) is set up in
+backend/.env; until then it is shown on the shop's own screen (demo mode).
+
 ## Settings
-Light or dark look, language (English, Hindi, Tamil), shop and owner details used in WhatsApp messages, the
-Gemini key, the team (approve workers and admins), and the shop's own words: nicknames such as "Pinku ki mummy"
-for a customer or "doodh" for a product.
+Light or dark look, language (English, Hindi, Tamil), shop and owner details (the shop name and the owner's number
+go at the end of every WhatsApp message and bill, so customers know who it is from and can call back; the assistant
+also uses them to answer about the shop), whether bills go to customers on WhatsApp, the
+Gemini key, and the team (approve workers and admins).
 
 ## WhatsApp messages
-Reminders and discount messages use fixed templates with the shop's name and the owner's number. With the
+Reminders, discount messages, statements ("send Ramesh what he bought": the latest account entries with the
+products and the balance) and bills (each product, price, total and the balance, after a sale to a known customer)
+use fixed templates with the shop's name and the owner's number. With the
 WhatsApp Business Cloud API set up they are sent by themselves; otherwise WhatsApp opens ready to send.
 
 ## Workers and roles

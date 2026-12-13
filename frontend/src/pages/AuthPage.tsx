@@ -66,7 +66,7 @@ export default function AuthPage() {
           <span className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-[#fbbf24] lg:size-20">
             <Bot state="idle" className="size-14 lg:size-16" />
           </span>
-          <p className="text-2xl font-extrabold">Kanakku Pillai</p>
+          <p className="text-2xl font-extrabold">{t.appName}</p>
         </div>
         <div>
           <h2 className="text-3xl font-extrabold leading-tight tracking-tight lg:text-4xl xl:text-5xl">{t.home.title}</h2>

@@ -13,6 +13,7 @@ import DashboardPage from "./pages/DashboardPage";
 import BoardPage from "./pages/BoardPage";
 import { setCurrentScreen } from "./lib/screens";
 import { I18nContext, LANGUAGE_STORE, LANGUAGES, storedLanguage, STRINGS, type Lang } from "./lib/i18n";
+import { setBotName, setNameForms } from "./lib/names";
 import { useGeminiProblem } from "./lib/geminiStatus";
 import HisaabPage from "./pages/HisaabPage";
 import OrderPage from "./pages/OrderPage";
@@ -21,7 +22,6 @@ import UdhaarPage from "./pages/UdhaarPage";
 import VoicePage from "./pages/VoicePage";
 import WordsPage from "./pages/WordsPage";
 
-export const APP_NAME = "Kanakku Pillai";
 
 const TABS = [
   { id: "home", icon: House },
@@ -95,6 +95,23 @@ export default function App() {
 
   const [lang, setLang] = useState<Lang>(storedLanguage);
   const t = STRINGS[lang];
+  // Customers' and products' names in this language's script; asked again while the server is still writing them.
+  const [, setNamesShown] = useState(0);
+  useEffect(() => {
+    if (!signedIn) return;
+    let stop = false, tries = 0, timer = 0;
+    const load = () => api.names(lang).then((found) => {
+      if (stop) return;
+      setNameForms(found.forms);
+      setNamesShown((n) => n + 1);
+      if (found.pending && tries++ < 5) timer = window.setTimeout(load, 3000);
+    }, () => {});
+    load();
+    return () => { stop = true; window.clearTimeout(timer); };
+  }, [signedIn, lang, version]);
+  // The assistant's name, as the owner set it in Settings.
+  const shopInfo = useData(() => (signedIn ? api.shop() : Promise.resolve(undefined)), [signedIn, version]);
+  setBotName(shopInfo.data?.bot_name);
   function changeLanguage(next: Lang) {
     localStorage.setItem(LANGUAGE_STORE, next); // read by the API and speech helpers
     setLang(next);
@@ -102,6 +119,7 @@ export default function App() {
   }
   useEffect(() => {
     document.documentElement.lang = lang;
+    document.title = STRINGS[lang].appName;
   }, [lang]);
 
   // Subscribed during render so the very first page requests are already covered.
@@ -120,7 +138,7 @@ export default function App() {
               <img src="/logo.svg" alt="" className="size-11 rounded-xl shadow-sm" />
             </button>
             <div className={`min-w-0 flex-1 ${signedIn ? "" : "lg:sr-only"}`}>
-              <h1 className="text-base font-extrabold leading-tight tracking-tight text-slate-900 md:text-xl">{APP_NAME}</h1>
+              <h1 className="text-base font-extrabold leading-tight tracking-tight text-slate-900 md:text-xl">{t.appName}</h1>
               <p className="hidden text-[0.7rem] leading-tight text-slate-600 sm:block">{t.tagline}</p>
             </div>
             <select
@@ -191,7 +209,7 @@ export default function App() {
                   {tab === "stock" && <StockPage key={intent ?? ""} version={version} onChanged={refresh} open={intent === "add-product" || intent === "upload" ? intent : undefined} />}
                   {tab === "order" && <OrderPage version={version} onChanged={refresh} />}
                   {tab === "hisaab" && <HisaabPage version={version} />}
-                  {tab === "board" && !employee && <BoardPage version={version} display={display} onDisplay={setDisplay} />}
+                  {tab === "board" && !employee && <BoardPage version={version} display={display} onDisplay={setDisplay} onTalk={() => setTalkRequest((n) => n + 1)} />}
                   {tab === "notes" && <NotesPage version={version} onChanged={refresh} />}
                   {tab === "shabd" && <WordsPage user={user} version={version} onChanged={refresh} />}
                 </div>
@@ -207,7 +225,7 @@ export default function App() {
         <nav className="menu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-[var(--menu-w)] lg:border-t-0 lg:border-r lg:bg-white lg:transition-[width] lg:duration-300">
           <div className={`hidden items-center gap-3 py-6 lg:flex ${slim ? "flex-col px-2" : "px-5"}`}>
             <img src="/logo.svg" alt="" className="size-12 shrink-0 rounded-xl" />
-            {!slim && <p className="min-w-0 flex-1 text-lg font-extrabold leading-tight text-[#fff]">{APP_NAME}</p>}
+            {!slim && <p className="min-w-0 flex-1 text-lg font-extrabold leading-tight text-[#fff]">{t.appName}</p>}
             <button type="button" onClick={() => setSlim(!slim)} aria-expanded={!slim} aria-label={slim ? t.menuOpen : t.menuClose} title={slim ? t.menuOpen : t.menuClose}
               className="flex size-10 shrink-0 items-center justify-center rounded-xl text-[#c7d2fe] transition hover:bg-white/10 hover:text-white">
               {slim ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
